@@ -89,6 +89,20 @@ const RealApi = (() => {
     for (const [src, v] of [['imdb_id', it.ids.imdb], ['tvdb_id', it.ids.tvdb]]) if (v) { const f = await td('/find/' + v, { external_source: src }); if (f && f.tv_results[0]) return it.ids.tmdb = f.tv_results[0].id; }
     return 0;
   }
+  // Where a title streams in one country. TMDB passes on JustWatch's list; `season` narrows it when that season is known there.
+  async function watch(it, country, season) {
+    let id = await tmdbId(it); const movie = isMovie(it);
+    if (!id && !movie) { const r = await td('/search/tv', { query: it.title }), x = ((r && r.results) || []).find(x => [x.name, x.original_name].some(n => plainTitle(n) === plainTitle(it.title)) && (!it.year || !x.first_air_date || Math.abs(+x.first_air_date.slice(0, 4) - it.year) <= 1)); id = x ? x.id : 0; }
+    if (!id) return { known: false };
+    const base = (movie ? '/movie/' : '/tv/') + id, [all, one] = await Promise.all([td(base + '/watch/providers'), movie || !season ? null : td(base + '/season/' + season + '/watch/providers').catch(() => null)]);
+    const pick = r => {
+      const c = r && r.results && r.results[country]; if (!c) return [];
+      const out = [], add = (l, how) => (l || []).slice().sort((a, b) => a.display_priority - b.display_priority).forEach(p => { const name = String(p.provider_name || '').replace(/\s+(?:basic\s+|standard\s+)?with ads$/i, ''), old = out.find(o => o.name === name); if (old) { if (!old.how.includes(how)) old.how.push(how); } else out.push({ name, how: [how], logo: /^\/[\w.-]+$/.test(p.logo_path || '') ? 'https://image.tmdb.org/t/p/w92' + p.logo_path : '' }); });
+      add(c.flatrate, 'Subscription'); add(c.free, 'Free'); add(c.ads, 'Free with ads'); add(c.rent, 'Rent'); add(c.buy, 'Buy'); return out;
+    };
+    const show = pick(all), part = pick(one), link = ((one && one.results && one.results[country]) || (all && all.results && all.results[country]) || {}).link || '';
+    return { known: true, season: part.length ? season : 0, list: part.length ? part : show, other: part.length ? show.filter(s => !part.some(p => p.name === s.name)).map(s => s.name) : [], link: /^https:\/\/www\.themoviedb\.org\//.test(link) ? link : 'https://www.themoviedb.org' + base + '/watch?locale=' + country };
+  }
   async function recs(seeds) {
     const all = await Promise.allSettled(seeds.slice(0, 10).map(async it => {
       const id = await tmdbId(it); if (!id) return [];
@@ -126,7 +140,7 @@ const RealApi = (() => {
   // Which season of which show each anime entry is. Read only while importing from Simkl; about 3.5 MB.
   const animeMap = async () => { const r = await fetch('https://raw.githubusercontent.com/Anime-Lists/anime-lists/master/anime-list-master.xml'); if (!r.ok) throw new Error('The anime season list did not answer.'); return r.text(); };
   const checkKey = async () => { await td('/configuration'); return true; };
-  return { get, search, fromUrl, animeTitles, recs, browse, today, theatres, ask, animeMap, checkKey, hasMovies: () => !!key(), genres: [...new Set(Object.values(GENRES))].sort() };
+  return { get, search, fromUrl, animeTitles, recs, browse, today, theatres, ask, watch, animeMap, checkKey, hasMovies: () => !!key(), genres: [...new Set(Object.values(GENRES))].sort() };
 })();
 
 if (typeof module !== 'undefined') module.exports = { RealApi };
