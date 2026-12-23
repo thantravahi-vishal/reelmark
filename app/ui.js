@@ -1,0 +1,432 @@
+/* Reelmark screens. Text from outside always goes through esc() (the h`` template does it) before it reaches the page. */
+var local = {}; // stays on this phone: keys and helper address
+const Api = window.DemoApi || RealApi, DEMO = !!window.DemoApi, $ = s => document.querySelector(s), now = () => Date.now();
+let S = newState(), ui = { kind: 'tv', status: 'watching', sort: 'updated', month: 0, day: '', find: '', fkind: '', shown: 60, edit: false, picked: new Set(), charts: { kind: 'tv', sort: 'popular', span: 'year', genre: '', year: '' }, period: 'year', pshift: 0 };
+const temp = {}; // titles looked at but not added yet
+
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+class Raw { constructor(s) { this.s = s; } toString() { return this.s; } }
+const raw = s => new Raw(s), put = v => v instanceof Raw ? v.s : Array.isArray(v) ? v.map(put).join('') : v === false || v == null ? '' : esc(v);
+const h = (p, ...v) => raw(p.reduce((a, x, i) => a + put(v[i - 1]) + x));
+const ICON = { home: 'M4 11 12 4l8 7v9h-6v-6h-4v6H4z', cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', find: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM20 20l-4.8-4.8', lists: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', you: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21c1-5 4-6 8-6s7 1 8 6', back: 'M15 5l-7 7 7 7', check: 'M5 12.5l4.5 4.5L19 7.5', heart: 'M12 20C5 15 3 12 3 8.500A4.500 4.500 0 0 1 12 7a4.500 4.500 0 0 1 9 1.500C21 12 19 15 12 20z', share: 'M12 15V4M8 7l4-4 4 4M6 11H5v9h14v-9h-1', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', paste: 'M8 5H6v15h12V5h-2M9 3h6v4H9z' };
+const icon = n => raw(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[n]}"/></svg>`);
+const T = it => titleOf(it, it.kind === 'anime' ? S.settings.titleLang : 'en');
+const fmtDay = t => new Date(t).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+const fmtTime = t => new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+const dur = m => m >= 1440 ? Math.floor(m / 1440) + 'd ' + Math.round(m % 1440 / 60) + 'h' : m >= 60 ? Math.floor(m / 60) + 'h ' + Math.round(m % 60) + 'm' : Math.round(m) + 'm';
+const plural = (n, w) => n.toLocaleString() + ' ' + w + (n === 1 ? '' : 's');
+const uid = () => now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+/* ---------- posters: the real image when there is one, a drawn one otherwise ---------- */
+function hash(s) { let x = 7; for (const c of String(s)) x = (x * 31 + c.charCodeAt(0)) >>> 0; return x; }
+function drawn(it) {
+  const P = [['#12355b', '#f2b84b', '#e4572e', '#fff3d6'], ['#3d0e2c', '#f58a9c', '#ffd45e', '#ffe9ee'], ['#0f4c4a', '#f4e3b5', '#ee7d45', '#f7f1df'], ['#46237a', '#ffcf56', '#ff6b8b', '#fbeeff'], ['#8a1c2b', '#ffd9a0', '#26153a', '#fff1dc'], ['#1b4079', '#cbe7f2', '#ff7f50', '#f4fbff'], ['#26221d', '#e8c07d', '#c8452d', '#f7ecd8'], ['#0b5d8a', '#ffe28a', '#f45d6c', '#f0fbff']];
+  const n = hash(it.id + it.title), [a, b, c, d] = P[n % P.length], k = (n >>> 4) % 6, r = i => (n >>> i) % 40;
+  const art = [
+    `<circle cx="${60 + r(3)}" cy="92" r="42" fill="${b}"/><path d="M0 170 40 110 78 158 122 96 160 150V240H0z" fill="${c}"/><path d="M0 196 52 150 96 190 160 160V240H0z" fill="${a}" stroke="${c}" stroke-width="2"/>`,
+    `<g fill="${c}">${[0, 1, 2, 3, 4, 5].map(i => `<rect x="${i * 27}" y="${92 + ((n >>> i * 3) % 60)}" width="25" height="160"/>`).join('')}</g><g fill="${b}">${Array.from({ length: 18 }, (_, i) => `<rect x="${6 + (i % 6) * 27}" y="${160 + Math.floor(i / 6) * 16}" width="${(n >>> i) % 2 ? 5 : 12}" height="7"/>`).join('')}</g><circle cx="118" cy="50" r="17" fill="${d}"/>`,
+    `<path d="M14 128Q80 56 146 128 80 200 14 128z" fill="${d}"/><circle cx="80" cy="128" r="31" fill="${c}"/><circle cx="80" cy="128" r="14" fill="${a}"/><circle cx="90" cy="118" r="5" fill="${d}"/>`,
+    `<circle cx="80" cy="96" r="52" fill="${c}"/>${[0, 1, 2, 3].map(i => `<path d="M-10 ${138 + i * 22}q22 -16 45 0t45 0 45 0 45 0V260H-10z" fill="${[b, c, d, b][i]}" opacity="${.95 - i * .1}"/>`).join('')}`,
+    `<path d="M80 40 146 200H14z" fill="${b}"/><path d="M80 40 146 200H80z" fill="${c}"/><circle cx="80" cy="132" r="17" fill="${a}"/><circle cx="80" cy="132" r="7" fill="${d}"/>`,
+    `<path d="M50 240V120a30 30 0 0 1 60 0V240z" fill="${b}"/><path d="M62 240V126a18 18 0 0 1 36 0V240z" fill="${a}"/><path d="M62 240 20 260H140L98 240z" fill="${d}"/><circle cx="${20 + r(5)}" cy="54" r="5" fill="${d}"/><circle cx="130" cy="${70 + r(2)}" r="4" fill="${d}"/><circle cx="110" cy="40" r="3" fill="${d}"/>`][k];
+  const words = T(it).split(' '), lines = ['']; words.forEach(w => { const l = lines.length - 1; if (lines[l] && (lines[l] + ' ' + w).length > 11) lines.push(w); else lines[l] = (lines[l] + ' ' + w).trim(); });
+  const long = Math.max(...lines.map(l => l.length)), fs = Math.min(26, 250 / Math.max(long, 6));
+  return raw(`<svg viewBox="0 0 160 240" preserveAspectRatio="xMidYMid slice" role="img" aria-label="${esc(T(it))}"><rect width="160" height="240" fill="${a}"/>${art}<g class="cap"><rect y="${236 - lines.slice(0, 4).length * fs * 1.02 - 10}" width="160" height="200" fill="${a}"/><g fill="${d}" font-family="Big Shoulders,Arial Narrow,sans-serif" font-weight="800" font-size="${fs}">${lines.slice(0, 4).map((l, i, x) => `<text x="12" y="${230 - (x.length - 1 - i) * fs * 1.02}">${esc(l)}</text>`).join('')}</g></g></svg>`);
+}
+const poster = it => h`<span class="poster">${it.img && /^https:/.test(it.img) ? h`<img src="${it.img}" alt="" loading="lazy" data-id="${it.id}" data-title="${it.title}">` : drawn(it)}</span>`;
+addEventListener('error', e => { const i = e.target; if (i.tagName === 'IMG' && i.dataset.id) i.outerHTML = drawn({ id: i.dataset.id, title: i.dataset.title }).s; }, true);
+
+const mine = id => { const i = S.items[id]; return i && i.list ? i : null; };
+const card = (it, note, tag) => h`<a class="pc" href="#t-${it.id}">${tag ? h`<span class="pin">${tag}</span>` : ''}${poster(it)}<b>${T(it)}</b><small>${note != null ? note : [it.year || '', KINDS[it.kind] === 'Movies' ? 'Movie' : KINDS[it.kind]].filter(Boolean).join(' · ')}</small></a>`;
+const chips = (name, opts, cur) => h`<div class="chips">${opts.map(([v, l]) => h`<button class="chip" data-do="set" data-k="${name}" data-v="${v}" aria-pressed="${String(v) === String(cur)}">${l}</button>`)}</div>`;
+const select = (id, opts, cur, attr) => h`<select id="${id}" ${raw(attr || '')}>${opts.map(([v, l]) => h`<option value="${v}" ${raw(String(v) === String(cur) ? 'selected' : '')}>${l}</option>`)}</select>`;
+const bars = (rows, fmt) => { const top = Math.max(1, ...rows.map(r => r[1])); return h`<div class="bars">${rows.map(r => h`<div><span>${r[0]}</span><i style="width:${r[1] ? Math.max(3, r[1] / top * 100) : 0}%"></i><span>${(fmt || dur)(r[1])}</span></div>`)}</div>`; };
+
+/* ---------- saving ---------- */
+const db = { open: () => new Promise((ok, no) => { const r = indexedDB.open('reelmark', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }) };
+async function store(mode, f) { const d = await (db.p = db.p || db.open()); return new Promise((ok, no) => { const t = d.transaction('kv', mode), r = f(t.objectStore('kv')); t.oncomplete = () => ok(r.result); t.onerror = () => no(t.error); }); }
+let saveT, syncT, saveFailed = false;
+function save() {
+  clearTimeout(saveT); saveT = setTimeout(flush, 250);
+  if (local.helper) { clearTimeout(syncT); syncT = setTimeout(() => syncNow(true), 8000); }
+}
+async function flush() { clearTimeout(saveT); saveT = 0; try { await store('readwrite', s => s.put(S, 'state')); saveFailed = false; } catch (e) { if (!saveFailed) toast('This browser is not letting the app save. Download a backup from You.'); saveFailed = true; } }
+const saveLocal = () => { try { localStorage.setItem('reelmark-local', JSON.stringify(local)); } catch (e) { } };
+document.addEventListener('visibilitychange', () => { if (document.hidden) { if (saveT) flush(); } else if (local.helper) syncNow(true); });
+
+let undoFn = null, toastT;
+function toast(msg, undo) { undoFn = undo || null; $('#toast').innerHTML = h`<span>${msg}</span>${undo ? h`<button data-do="undo">Undo</button>` : h`<span style="width:8px"></span>`}`; $('#toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => $('#toast').classList.remove('on'), undo ? 6000 : 4500); }
+function change(it, msg, fn) { const before = JSON.stringify(it), was = !!S.items[it.id]; if (!was) { it.added = now(); it.seen = it.seen || {}; S.items[it.id] = it; delete S.deleted[it.id]; }
+  fn(it); touch(it); save();
+  if (msg) toast(msg, () => { const old = JSON.parse(before); if (was) { S.items[it.id] = old; touch(old, now()); } else { delete S.items[it.id]; S.deleted[it.id] = now(); temp[it.id] = old; } save(); render(); });
+  if (!was && it.kind === 'anime' && !it.titles) nameAnime(it.id); }
+async function nameAnime(id) { try { const r = await Api.animeTitles(S.items[id]); const it = S.items[id]; if (r && it) { it.titles = r.titles; if (r.mal && !it.mal) it.mal = { 1: r.mal }; touch(it); save(); } } catch (e) { } }
+
+/* ---------- home ---------- */
+const eps = it => (it.eps || []);
+function viewHome() {
+  const all = Object.values(S.items).filter(i => i.list), t = now();
+  if (!all.length) return h`<div class="empty"><h3>Your library is empty</h3><p>Search for something you are watching, or bring your history from another tracker.</p><div class="row" style="justify-content:center"><a class="btn" href="#discover">Find a title</a><a class="btn soft" href="#setup">Import history</a></div></div>
+    ${!Api.hasMovies() ? keyCard() : ''}`;
+  const next = schedule(S, t, t + 120 * DAY, ['watching', 'plan', 'done'])[0];
+  const up = all.filter(i => !isMovie(i) && (i.list === 'watching' || activeRewatch(i))).map(i => ({ i, e: nextEp(i, t) })).filter(x => x.e).sort((a, b) => lastSeen(b.i) - lastSeen(a.i));
+  const missed = up.filter(x => epTime(x.e) > t - 14 * DAY), rw = all.filter(i => isMovie(i) && activeRewatch(i));
+  const soon = schedule(S, t, t + 14 * DAY).slice(next ? 1 : 0, 9), recent = events(S).filter(e => e.ts).slice(0, 10);
+  return h`${next ? hero(next) : ''}
+  <h2>Up next</h2>${up.length || rw.length ? [rw.map(i => ticket(i)), up.slice(0, ui.moreUp ? 200 : 6).map(x => ticket(x.i, x.e))] : h`<p class="dim">You are caught up on everything you are watching.</p>`}
+  ${up.length > 6 && !ui.moreUp ? h`<button class="btn soft" data-do="set" data-k="moreUp" data-v="1">Show all ${up.length}</button>` : ''}
+  ${missed.length ? h`<h2>New episodes you missed</h2><div class="shelf">${missed.map(x => card(x.i, 'Aired ' + fmtDay(epTime(x.e)), epLabel(x.e)))}</div>` : ''}
+  ${soon.length ? h`<h2>Coming up for you</h2><div class="shelf">${soon.map(x => card(x.it, fmtDay(x.t) + (x.allDay ? '' : ', ' + fmtTime(x.t)), x.ep ? epLabel(x.ep) : 'Release'))}</div>` : ''}
+  <h2>New on TV today</h2><div id="today" class="shelf"><p class="dim">Loading…</p></div>
+  <h2>In theatres</h2><div id="theatres" class="shelf"><p class="dim">Loading…</p></div>
+  ${recent.length ? h`<h2>Recently watched</h2><div class="shelf">${recent.map(e => card(e.it, fmtDay(e.ts), e.ep ? epLabel(e.ep) : ''))}</div><a href="#history">Full history</a>` : ''}`;
+}
+const lastSeen = i => Math.max(i.added || 0, ...Object.values(currentSeen(i)));
+const keyCard = () => h`<div class="panel" style="margin-top:14px"><h3>Turn on movies and recommendations</h3><p>TV and anime work right away. Movies, charts and recommendations need a free TMDB key, which takes about two minutes to get.</p><a class="btn" href="#setup">Add the key</a></div>`;
+function hero(x) {
+  return h`<a class="hero" href="#t-${x.it.id}"><div><span><b>${x.ep ? 'Next episode' : 'Next release'}</b><h2>${T(x.it)}</h2>${x.ep ? epLabel(x.ep) + (x.ep.name ? ', ' + x.ep.name : '') : ''}<br>${fmtDay(x.t)}${x.allDay ? '' : ', ' + fmtTime(x.t)}${x.it.network ? ', ' + x.it.network : ''}</span><span class="clock" data-t="${x.t}">${clock(x.t)}</span></div>${poster(x.it)}</a>`;
+}
+function clock(t) { let s = Math.max(0, Math.floor((t - now()) / 1000)); const p = [[Math.floor(s / 86400), 'days'], [Math.floor(s % 86400 / 3600), 'hours'], [Math.floor(s % 3600 / 60), 'min']]; if (!p[0][0]) { p.shift(); p.push([s % 60, 'sec']); } return h`${p.map(x => h`<span><b>${pad(x[0])}</b>${x[1]}</span>`)}`; }
+setInterval(() => document.querySelectorAll('[data-t]').forEach(e => { e.innerHTML = clock(+e.dataset.t); }), 1000);
+function ticket(it, e) {
+  const p = progress(it, now()), left = p.aired - p.seen;
+  return h`<div class="ticket"><a href="#t-${it.id}" tabindex="-1" aria-hidden="true" style="display:block">${poster(it)}</a><a class="t" href="#t-${it.id}"><b>${T(it)}</b>${e ? h`${epLabel(e)}${e.name ? ' · ' + e.name : ''}` : 'Movie'}<br><small>${activeRewatch(it) ? 'Rewatching' + (e ? ', ' : '') : ''}${e ? left === 1 ? '1 left' : left + ' left' : ''}</small>${e ? h`<div class="meter"><i style="width:${p.aired ? p.seen / p.aired * 100 : 0}%"></i></div>` : ''}</a>
+  <button class="stub" data-do="tear" data-id="${it.id}" data-ep="${e ? epKey(e) : 'm'}" aria-label="Mark ${T(it)} ${e ? epLabel(e) : ''} as watched">${icon('check')}Watched</button></div>`;
+}
+async function fill(sel, job, draw) { try { const r = await job(), el = $(sel); if (el) el.innerHTML = r.length ? h`${r.map(draw)}`.s : '<p class="dim">Nothing to show right now.</p>'; } catch (e) { const el = $(sel); if (el) el.innerHTML = e.needKey ? '<p class="dim">Movies need your free TMDB key. <a href="#setup">Add it in Setup</a>.</p>' : h`<p class="dim">${e.message}</p>`.s; } }
+
+/* ---------- calendar ---------- */
+function viewCalendar() {
+  const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + ui.month); d.setHours(0, 0, 0, 0);
+  const end = new Date(d); end.setMonth(end.getMonth() + 1);
+  const sch = schedule(S, +d, +end), by = {}; sch.forEach(x => { (by[localDay(x.t)] = by[localDay(x.t)] || []).push(x); });
+  const today = localDay(now()), cells = Array.from({ length: (d.getDay() + 6) % 7 }, () => h`<span></span>`);
+  for (const x = new Date(d); x < end; x.setDate(x.getDate() + 1)) { const k = localDay(x), n = (by[k] || []).length; cells.push(h`<button class="${k === today ? 'today' : ''}" data-do="day" data-v="${k}" aria-pressed="${ui.day === k}" aria-label="${fmtDay(+x)}, ${plural(n, 'release')}">${x.getDate()}${n ? h`<i>${n}</i>` : ''}</button>`); }
+  const days = ui.day ? [ui.day] : Object.keys(by).filter(k => ui.month !== 0 || k >= today);
+  return h`<div class="row" style="justify-content:space-between;margin-bottom:10px"><button class="btn soft" data-do="month" data-v="-1">Earlier</button><h2 style="margin:0">${d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h2><button class="btn soft" data-do="month" data-v="1">Later</button></div>
+  <div class="cal">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(x => h`<small>${x}</small>`)}${cells}</div>
+  ${days.map(k => h`<h3 style="margin:22px 0 6px">${fmtDay(k + 'T12:00:00')}</h3>${(by[k] || []).map(x => line(x.it, (x.ep ? epLabel(x.ep) + (x.ep.name ? ' · ' + x.ep.name : '') : 'Release'), x.allDay ? '' : fmtTime(x.t)))}${!by[k] ? h`<p class="dim">Nothing from your lists on this day.</p>` : ''}`)}
+  ${!days.length ? h`<p class="dim" style="margin-top:18px">Nothing more from your lists this month.</p>` : ''}
+  <div class="panel" style="margin-top:22px"><h3>Get these in your phone's calendar</h3><p>Every entry carries an alert, so your iPhone and Apple Watch can notify you when something airs.</p><div class="row">${local.helper ? h`<button class="btn" data-do="copyfeed" data-v="ical">Copy the live link</button>` : ''}<button class="btn soft" data-do="dl" data-v="ics">Download calendar file</button></div>${local.helper ? '' : h`<p style="margin-top:10px"><small>A file is a one-time copy. For a calendar that updates itself, <a href="#setup">set up the Google helper</a>.</small></p>`}</div>`;
+}
+const line = (it, sub, end) => h`<a class="line" href="#t-${it.id}">${poster(it)}<span><b>${T(it)}</b><small>${sub}</small></span><small>${end}</small></a>`;
+
+/* ---------- discover ---------- */
+function viewDiscover() {
+  const c = ui.charts, y = new Date().getFullYear();
+  return h`<form class="searchbar" data-form="search"><input id="q" type="search" enterkeyhint="search" placeholder="Title, or a link you copied" value="${ui.find}" aria-label="Search" autocomplete="off"><button type="button" class="btn soft" data-do="paste" aria-label="Paste and search">${icon('paste')}</button></form>
+  <div id="results">${ui.find ? h`<p class="dim">Searching…</p>` : h`
+  <h2 style="margin-top:14px">Picked for you</h2><div id="recs" class="shelf"><p class="dim">Loading…</p></div>
+  <h2>Best and new</h2>${chips('charts.kind', Object.entries(KINDS), c.kind)}${chips('charts.span', [['week', 'This week'], ['month', 'This month'], ['year', 'This year'], ['all', 'All time']], c.span)}
+  <div class="row" style="margin:6px 0 16px;flex-wrap:nowrap">${select('c-sort', [['popular', 'Most watched'], ['rating', 'Best rated'], ['new', 'Newest']], c.sort, 'data-set="charts.sort" aria-label="Sort"')}${select('c-genre', [['', 'All genres'], ...Api.genres.map(g => [g, g])], c.genre, 'data-set="charts.genre" aria-label="Genre"')}${select('c-year', [['', 'Any year'], ...Array.from({ length: y - 1949 }, (_, i) => [y - i, y - i])], c.year, 'data-set="charts.year" aria-label="Year"')}</div>
+  <div id="charts" class="grid"><p class="dim">Loading…</p></div><div style="text-align:center;margin-top:16px"><button class="btn soft" data-do="morecharts">Show more</button></div>`}</div>`;
+}
+function chartQuery() { const c = ui.charts, days = { week: 7, month: 30, year: 0 }[c.span], q = { kind: c.kind, sort: c.sort, genre: c.genre, year: c.year, page: c.page || 1 }; if (!c.year && c.span !== 'all') { q.from = days ? localDay(now() - days * DAY) : new Date().getFullYear() + '-01-01'; q.to = localDay(now()); } return q; }
+const chartCard = x => { const m = mine(x.id) || Object.values(S.items).find(i => i.list && !isMovie(i) && x.id[0] === 'x' && i.ids.tmdb === x.ids.tmdb); return card(m || x, null, m ? STATUS[m.list] : x.siteRating || ''); };
+async function getRecs() {
+  const seeds = seedsOf(S); if (!seeds.length) return [];
+  if (ui.recs && ui.recs.t > now() - 36e5) return rankRecs(S, ui.recs.v).slice(0, 24);
+  const v = await Api.recs(seeds); ui.recs = { t: now(), v }; return rankRecs(S, v).slice(0, 24);
+}
+const recCard = r => h`<div>${card(r, r.why.length ? 'Because you liked ' + r.why[0] : null)}<button class="chip" style="margin-top:6px;width:100%;padding:0 4px;font-size:13px" data-do="skip" data-id="${r.id}">Not for me</button></div>`;
+let searchN = 0;
+async function runSearch() {
+  const q = ui.find.trim(), n = ++searchN, el = $('#results'); if (!q || !el) return;
+  try {
+    let list, url = /^https?:|^tt\d{6,}$|^www\./.test(q) ? await Api.fromUrl(q) : undefined;
+    if (url && url.id) { if (n === searchN) location.hash = '#t-' + keep(url).id; return; }
+    list = url === undefined ? await Api.search(q, ui.fkind) : [];
+    if (n !== searchN || !$('#results')) return;
+    list.forEach(keep);
+    el.innerHTML = h`${chips('fkind', [['', 'All'], ...Object.entries(KINDS)], ui.fkind)}${list.length ? h`<div class="grid">${list.map(chartCard)}</div>` : h`<p class="dim">Nothing matched "${q}". Check the spelling, or try the original title.</p>`}${!Api.hasMovies() ? keyCard() : ''}<p style="margin-top:18px"><button class="btn soft" data-do="clearfind">Clear search</button></p>`;
+  } catch (e) { if (n === searchN && $('#results')) el.innerHTML = e.needKey ? keyCard().s : h`<p>${e.message}</p><button class="btn soft" data-do="retry">Try again</button>`.s; }
+}
+const keep = x => { if (!S.items[x.id]) temp[x.id] = temp[x.id] || x; return x; };
+
+/* ---------- lists ---------- */
+function viewLists() {
+  const all = Object.values(S.items).filter(i => i.list && i.kind === ui.kind), lists = Object.values(S.lists).sort((a, b) => a.name.localeCompare(b.name));
+  const favs = Object.values(S.items).filter(i => i.fav && i.list), show = all.filter(i => i.list === ui.status);
+  return h`${chips('kind', Object.entries(KINDS), ui.kind)}${chips('status', Object.entries(STATUS).filter(([k]) => ui.kind !== 'movie' || k !== 'watching').map(([k, l]) => [k, l + ' ' + all.filter(i => i.list === k).length]), ui.status)}
+  ${itemsBlock(show, 'main')}
+  <h2>Your own lists</h2><div class="row" style="margin-bottom:12px"><button class="btn" data-do="newlist">New list</button><button class="btn soft" data-do="addcode">Add a shared list</button></div>
+  ${favs.length ? h`<a class="line" href="#l-favourites">${poster(favs[0])}<span><b>Favourites</b><small>${plural(favs.length, 'title')}</small></span></a>` : ''}
+  ${lists.map(l => { const it = listItems(S, l); return h`<a class="line" href="#l-${l.id}">${it[0] ? poster(it[0]) : h`<span class="poster"></span>`}<span><b>${l.name}</b><small>${plural(it.length, 'title')}${l.auto ? ', fills itself' : ''}${l.by ? ', shared by ' + l.by : ''}</small></span></a>`; })}`;
+}
+const SORTS = [['updated', 'Last changed'], ['title', 'Title'], ['rating', 'My rating'], ['year', 'Year'], ['added', 'Date added'], ['left', 'Fewest left']];
+function itemsBlock(items, where) {
+  const s = sortItems(items, ui.sort, S.settings.titleLang, now()), cut = s.slice(0, ui.shown);
+  if (!items.length) return h`<div class="empty"><h3>Nothing here yet</h3><p>Titles you add will show up here.</p><a class="btn" href="#discover">Find a title</a></div>`;
+  return h`<div class="row" style="margin:4px 0 14px;flex-wrap:nowrap">${select('sort', SORTS, ui.sort, 'data-set="sort" aria-label="Sort"')}<button class="btn soft" style="white-space:nowrap" data-do="edit">${ui.edit ? 'Done' : 'Quick edit'}</button></div>
+  ${ui.edit ? h`<div class="row" style="margin-bottom:10px"><button class="btn soft" data-do="pickall" data-where="${where}">Select all</button>${select('bulk', [['', 'With selected…'], ...Object.entries(STATUS).map(([k, l]) => ['list:' + k, 'Move to ' + l]), ['remove', 'Remove from library']], '', 'data-bulk="1" style="width:auto;flex:1" aria-label="Action for selected"')}</div>
+    <table><tr><th></th><th>Title</th><th>Rating</th></tr>${cut.map(i => h`<tr><td style="width:36px"><input type="checkbox" style="width:22px;height:22px" data-pick="${i.id}" ${raw(ui.picked.has(i.id) ? 'checked' : '')} aria-label="Select ${T(i)}"></td><td>${T(i)} <small>${i.year || ''}</small></td><td style="width:74px"><input inputmode="numeric" data-rate="${i.id}" value="${i.rating || ''}" aria-label="Rating for ${T(i)}, 1 to 10"></td></tr>`)}</table>`
+    : h`<div class="grid">${cut.map(i => { const p = progress(i, now()), left = p.aired - p.seen; return card(i, isMovie(i) ? i.year || '' : p.seen + ' of ' + p.aired + ' episodes', i.rating || (i.list === 'watching' && left ? left + ' left' : '')); })}</div>`}
+  ${s.length > ui.shown ? h`<p style="text-align:center;margin-top:16px"><button class="btn soft" data-do="more">Show more</button></p>` : ''}`;
+}
+function viewList(id) {
+  if (id === 'favourites') return h`${itemsBlock(Object.values(S.items).filter(i => i.fav && i.list), 'fav')}<p style="margin-top:18px"><button class="btn soft" data-do="sharelist" data-id="favourites">${icon('share')}Share favourites</button></p>`;
+  const l = S.lists[id]; if (!l) return h`<p>That list is gone.</p>`;
+  return h`${l.note ? h`<p>${l.note}</p>` : ''}${itemsBlock(listItems(S, l), l.id)}<div class="row" style="margin-top:20px"><button class="btn soft" data-do="sharelist" data-id="${id}">${icon('share')}Share</button><button class="btn soft" data-do="editlist" data-id="${id}">Edit list</button><button class="btn soft" data-do="dellist" data-id="${id}">Delete list</button></div>`;
+}
+function listDialog(l) {
+  const r = l.rules || {}, genres = [...new Set([].concat(...Object.values(S.items).map(i => i.genres || [])))].sort();
+  dialog(h`<h2>${l.id ? 'Edit list' : 'New list'}</h2><form data-form="list" data-id="${l.id || ''}"><label class="field">Name<input id="l-name" required maxlength="80" value="${l.name || ''}"></label><label class="field">Note<input id="l-note" maxlength="300" value="${l.note || ''}"></label>
+  <label class="tick"><input type="checkbox" id="l-auto" ${raw(l.auto ? 'checked' : '')} ${raw(l.id ? 'disabled' : '')}>Fill this list by itself using rules</label>
+  <div id="rules" ${raw(l.auto ? '' : 'hidden')}><div class="two"><label class="field">Type${select('r-kind', [['', 'Any'], ...Object.entries(KINDS)], r.kind)}</label><label class="field">In list${select('r-status', [['', 'Any'], ...Object.entries(STATUS)], r.status)}</label><label class="field">Genre${select('r-genre', [['', 'Any'], ...genres.map(g => [g, g])], r.genre)}</label><label class="field">My rating at least<input id="r-minRating" inputmode="numeric" value="${r.minRating || ''}"></label><label class="field">From year<input id="r-from" inputmode="numeric" value="${r.from || ''}"></label><label class="field">To year<input id="r-to" inputmode="numeric" value="${r.to || ''}"></label></div><label class="tick"><input type="checkbox" id="r-fav" ${raw(r.fav ? 'checked' : '')}>Favourites only</label></div>
+  <div class="row end"><button type="button" class="btn soft" data-do="close">Cancel</button><button class="btn">Save list</button></div></form>`);
+}
+
+/* ---------- one title ---------- */
+function viewTitle(id) {
+  const it = S.items[id] || temp[id];
+  if (!it || (!it.fetched && !it.failed)) { load(id); if (!it) return h`<p class="wait">Loading…</p>`; }
+  if (it.failed) return h`<div class="empty"><h3>This title did not load</h3><p>${it.failed}</p><button class="btn" data-do="reload" data-id="${id}">Try again</button></div>`;
+  const t = now(), p = progress(it, t), n = !isMovie(it) && nextEp(it, t), up = upcomingEp(it, t), rw = activeRewatch(it), seen = currentSeen(it), seasons = [...new Set(eps(it).map(e => e.s))], open = ui.season && ui.season.id === id ? ui.season.s : n ? n.s : seasons[seasons.length - 1], done = (it.rewatches || []).filter(r => r.end);
+  const future = isMovie(it) && it.premiered && epTime({ at: it.premiered }) > t, when = up ? epTime(up) : future ? epTime({ at: it.premiered }) : 0;
+  return h`<div class="detail">${poster(it)}<div><h1>${T(it)}</h1><p>${[it.year, isMovie(it) ? 'Movie' : KINDS[it.kind], it.network, it.runtime ? it.runtime + ' min' : ''].filter(Boolean).join(' · ')}</p>${it.genres && it.genres.length ? h`<p>${it.genres.join(', ')}</p>` : ''}${it.siteRating ? h`<p>Public rating ${it.siteRating}</p>` : ''}</div></div>
+  ${chips('list:' + id, Object.entries(STATUS).filter(([k]) => !isMovie(it) || k !== 'watching'), it.list || '')}
+  <div class="row" style="margin:6px 0 16px">${isMovie(it) && !future ? h`<button class="btn gold" data-do="movie" data-id="${id}">${icon('check')}${rw ? 'Finished rewatching' : 'm' in seen ? 'Watched. Tap to undo' : 'Mark as watched'}</button>` : n ? h`<button class="btn gold" data-do="ep" data-id="${id}" data-ep="${epKey(n)}">${icon('check')}Watched ${epLabel(n)}</button>` : ''}
+  <button class="btn soft" data-do="fav" data-id="${id}" aria-pressed="${!!it.fav}" style="${it.fav ? 'color:var(--accent)' : ''}">${icon('heart')}${it.fav ? 'Favourite' : 'Add to favourites'}</button><button class="btn soft" data-do="tolist" data-id="${id}">Add to a list</button><button class="btn soft" data-do="share" data-id="${id}" aria-label="Share">${icon('share')}</button></div>
+  ${when ? h`<div class="panel" style="background:var(--ticket);color:var(--tink)"><b>${up ? epLabel(up) + (up.n === 1 ? ', a new season,' : '') + ' airs ' + fmtDay(when) + (up.at.length > 10 ? ', ' + fmtTime(when) : '') : 'Out ' + fmtDay(when)}</b><div class="clock" data-t="${when}" style="margin-top:10px">${clock(when)}</div></div>` : ''}
+  ${it.summary ? h`<p>${it.summary}</p>` : ''}${it.directors && it.directors.length ? h`<p class="dim">Directed by ${it.directors.join(', ')}</p>` : ''}${it.cast && it.cast.length ? h`<p class="dim">With ${it.cast.join(', ')}</p>` : ''}
+  <div class="two"><div class="panel"><h3>My rating</h3><div class="stars">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(r => h`<button class="${it.rating >= r ? 'on' : ''}" data-do="rate" data-id="${id}" data-v="${r}" aria-label="Rate ${r} of 10">${r}</button>`)}</div></div>
+  <div class="panel"><h3>Rewatching</h3>${rw ? h`<p>Started ${fmtDay(rw.start)}. ${isMovie(it) ? '' : p.seen + ' of ' + p.aired + ' episodes so far.'}</p><button class="btn soft" data-do="stoprw" data-id="${id}">Stop this rewatch</button>` : h`<p>${done.length ? 'Rewatched ' + plural(done.length, 'time') + '.' : 'Not rewatched yet.'}</p>${Object.keys(it.seen || {}).length ? h`<button class="btn soft" data-do="rw" data-id="${id}">Start a rewatch</button>` : ''}`}${done.map(r => h`<p style="margin-top:8px"><small>${fmtDay(r.start)} to ${fmtDay(r.end)}, ${plural(Object.keys(r.seen).length, isMovie(it) ? 'viewing' : 'episode')}, ${dur(Object.keys(r.seen).length * minutesOf(it))}</small></p>`)}</div></div>
+  ${seasons.length ? h`<div class="panel"><h3>Episodes</h3><p class="dim">${p.seen} of ${p.aired} watched</p>${seasons.map(s => { const list = eps(it).filter(e => e.s === s), out = list.filter(e => epTime(e) <= t), k = out.filter(e => epKey(e) in seen).length; return h`<details data-season="${s}" ${raw(s === open ? 'open' : '')}><summary>Season ${s}<span>${k} of ${list.length}</span></summary>${out.length ? h`<button class="btn soft" data-do="season" data-id="${id}" data-v="${s}">${k === out.length ? 'Unmark season' : 'Mark season as watched'}</button>` : ''}<ul class="eps">${list.map(e => { const ts = seen[epKey(e)], on = epKey(e) in seen, aired = epTime(e) <= t; return h`<li><span>${e.n}. ${e.name || 'Episode ' + e.n}<br><small>${on && ts ? 'Watched ' + fmtDay(ts) : e.at ? (aired ? 'Aired ' : 'Airs ') + new Date(epTime(e)).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : 'Date not set'}</small></span>${aired ? h`<button class="chk" data-do="ep" data-id="${id}" data-ep="${epKey(e)}" aria-pressed="${on}" aria-label="${epLabel(e)} watched">${icon('check')}</button>` : ''}</li>`; })}</ul></details>`; })}</div>` : ''}
+  <div class="panel"><h3>My notes</h3><label class="field">Short memo, up to 140 characters<input id="memo" maxlength="140" value="${it.memo || ''}" data-note="memo" data-id="${id}"></label><label class="field">Full review<textarea id="review" rows="4" data-note="review" data-id="${id}">${it.review || ''}</textarea></label>${it.memo || it.review ? h`<button class="btn soft" data-do="share" data-id="${id}">Share my review</button>` : ''}</div>
+  ${it.kind === 'anime' ? h`<div class="panel"><h3>MyAnimeList numbers</h3><p class="dim">MyAnimeList keeps each season as its own entry. Sync uses the number from the entry's web address.</p>${seasons.map(s => h`<label class="field">Season ${s}<input inputmode="numeric" id="mal-${s}" data-mal="${s}" data-id="${id}" value="${(it.mal || {})[s] || ''}"></label>`)}</div>` : ''}
+  ${it.list ? h`<button class="btn soft" data-do="remove" data-id="${id}">Remove from my library</button>` : ''}`;
+}
+const loading = {};
+async function load(id, force) {
+  if (loading[id]) return; loading[id] = true;
+  try {
+    const f = await Api.get(id), old = S.items[f.id];
+    if (old) refresh(old, f); else temp[f.id] = f;
+    if (f.id !== id) { delete temp[id]; if (location.hash === '#t-' + id) location.replace('#t-' + f.id); }
+    if (f.kind === 'anime' && !old && !f.titles) Api.animeTitles(f).then(r => { if (r && temp[f.id]) { f.titles = r.titles; if (r.mal) f.mal = { 1: r.mal }; } }).catch(() => { });
+  } catch (e) { if (!S.items[id]) temp[id] = { id, title: '', failed: e.needKey ? 'Movies need your free TMDB key. Add it in You, then Setup.' : e.message }; else S.items[id].fetched = now(); }
+  delete loading[id]; if (location.hash === '#t-' + id || force) render();
+}
+function refresh(old, f) { for (const k of ['title', 'year', 'premiered', 'genres', 'network', 'country', 'runtime', 'img', 'summary', 'siteRating', 'ended', 'eps', 'cast', 'directors', 'fetched']) if (f[k] !== undefined) old[k] = f[k]; old.ids = Object.assign({}, f.ids, old.ids); if (old.list === 'done' && !isMovie(old) && !isCaughtUp(old, now()) && eps(old).some(e => epTime(e) > now() - 30 * DAY)) old.list = 'watching'; touch(old); save(); }
+async function refreshAll() { const due = Object.values(S.items).filter(i => i.list && i.list !== 'dropped' && (i.fetched || 0) < now() - (isMovie(i) ? (i.premiered > localDay(now()) ? 3 : 90) : i.ended ? 30 : 1) * DAY).slice(0, 60); let n = 0; for (const i of due) { try { refresh(i, await Api.get(i.id)); n++; } catch (e) { if (!e.needKey) break; } } if (n && ['', '#home', '#calendar'].includes(location.hash)) render(); }
+
+/* ---------- you: stats, review, history, friends, settings ---------- */
+function heat(days) {
+  const end = new Date(); end.setHours(12, 0, 0, 0); const w = 53, start = new Date(end); start.setDate(start.getDate() - (w - 1) * 7 - (end.getDay() + 6) % 7); let r = '', m = -1, x = new Date(start);
+  for (let i = 0; x <= end; i++, x.setDate(x.getDate() + 1)) { const c = Math.floor(i / 7), v = days[localDay(x)] || 0, o = v ? Math.min(1, .3 + v / 240) : 0; if (i % 7 === 0 && x.getMonth() !== m) { m = x.getMonth(); if (c < w - 2) r += `<text x="${c * 15}" y="12" font-size="13" fill="var(--dim)">${x.toLocaleDateString(undefined, { month: 'short' })}</text>`; }
+    r += `<rect x="${c * 15}" y="${20 + i % 7 * 15}" width="12" height="12" rx="3" fill="${v ? 'var(--accent)' : 'var(--line)'}" ${v ? `opacity="${o}"` : ''}><title>${esc(fmtDay(+x) + ': ' + (v ? dur(v) : 'nothing'))}</title></rect>`; }
+  return raw(`<div class="heat" id="heat"><svg width="${w * 15}" height="126" role="img" aria-label="Watching per day over the last year">${r}</svg></div>`);
+}
+function statBlocks(s) { return h`<div class="two">${[['Genres', s.genres], ['Networks', s.networks], ['Countries', s.countries], ['Directors', s.directors]].filter(x => x[1].length).map(([n, r]) => h`<div class="panel"><h3>${n}</h3>${bars(r.slice(0, 6))}</div>`)}</div>`; }
+function viewYou() {
+  const s = stats(S), name = S.settings.name;
+  return h`<div class="poster-card"><h2>${name || 'Your time on screen'}</h2><p>${s.archetype[0]}. ${s.archetype[1]}</p><div class="big" style="margin-top:14px"><span><b>${dur(s.minutes)}</b>watched in total</span><span><b>${s.episodes.toLocaleString()}</b>episodes</span><span><b>${s.movies.toLocaleString()}</b>movies</span><span><b>${s.streak.cur}</b>day streak, best ${s.streak.best}</span></div></div>
+  <div class="row" style="margin:14px 0"><a class="btn" href="#review">Year and month in review</a><a class="btn soft" href="#history">History</a><a class="btn soft" href="#friends">Friends</a><a class="btn soft" href="#setup">Setup, import and backup</a><a class="btn soft" href="#about">Features</a></div>
+  <div class="panel"><h3>The last 12 months</h3>${heat(s.days)}</div>
+  <div class="two"><div class="panel"><h3>Where the time went</h3>${bars(Object.entries(KINDS).map(([k, l]) => [l, s.kinds[k]]))}</div><div class="panel"><h3>Most watched</h3>${bars(s.titles.slice(0, 5).map(([id, m]) => [T(S.items[id]), m]))}</div></div>
+  ${statBlocks(s)}<p class="dim">${s.rated ? 'You have rated ' + plural(s.rated, 'title') + ', ' + s.avgRating.toFixed(1) + ' on average. ' : ''}${s.again ? plural(s.again, 'viewing') + ' were rewatches.' : ''}</p>`;
+}
+function periodRange(shift) { const d = new Date(), y = ui.period === 'year', a = y ? new Date(d.getFullYear() + shift, 0, 1) : new Date(d.getFullYear(), d.getMonth() + shift, 1), b = y ? new Date(a.getFullYear() + 1, 0, 1) : new Date(a.getFullYear(), a.getMonth() + 1, 1); return [+a, +b, y ? String(a.getFullYear()) : a.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })]; }
+function viewReview() {
+  const [a, b, label] = periodRange(ui.pshift), s = stats(S, a, b), [pa, pb, pl] = periodRange(ui.pshift - 1), q = stats(S, pa, pb), top = s.titles.slice(0, 5).map(([id, m]) => [S.items[id], m]), first = s.ev[s.ev.length - 1], diff = s.minutes - q.minutes;
+  const split = ui.period === 'year' ? Array.from({ length: 12 }, (_, i) => [new Date(2000, i, 1).toLocaleDateString(undefined, { month: 'short' }), s.ev.filter(e => new Date(e.ts).getMonth() === i).reduce((x, e) => x + e.min, 0)]) : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((n, i) => [n, s.ev.filter(e => new Date(e.ts).getDay() === i).reduce((x, e) => x + e.min, 0)]);
+  return h`${chips('period', [['year', 'By year'], ['month', 'By month']], ui.period)}<div class="row" style="justify-content:space-between;margin:8px 0 14px"><button class="btn soft" data-do="shift" data-v="-1">Before</button><button class="btn soft" data-do="shift" data-v="1" ${raw(ui.pshift >= 0 ? 'disabled' : '')}>After</button></div>
+  <div class="poster-card"><h2>${label}</h2>${s.count ? h`<p>${diff && q.minutes ? dur(Math.abs(diff)) + (diff > 0 ? ' more than ' : ' less than ') + pl + '.' : ''} ${s.archetype[0]}.</p><div class="big" style="margin-top:14px"><span><b>${dur(s.minutes)}</b>watched</span><span><b>${s.episodes}</b>episodes</span><span><b>${s.movies}</b>movies</span><span><b>${s.streak.best}</b>days in a row at best</span></div>` : h`<p>Nothing with a date was watched in this period.</p>`}</div>
+  ${s.count ? h`<h2>What you watched most</h2><div class="shelf">${top.map(([i, m]) => card(i, dur(m)))}</div>
+  <div class="two" style="margin-top:16px"><div class="panel"><h3>${ui.period === 'year' ? 'Month by month' : 'By weekday'}</h3>${bars(split)}</div><div class="panel"><h3>Moments</h3>${first ? line(first.it, 'First of the ' + ui.period + (first.ep ? ', ' + epLabel(first.ep) : ''), fmtDay(first.ts)) : ''}${s.busiest ? h`<p style="margin-top:12px">Your biggest day was ${fmtDay(s.busiest[0] + 'T12:00:00')}, with ${dur(s.busiest[1])}.</p>` : ''}${s.again ? h`<p>${plural(s.again, 'repeat viewing')} along the way.</p>` : ''}</div></div>${statBlocks(s)}<button class="btn" data-do="sharereview">${icon('share')}Share this review</button>` : ''}`;
+}
+function viewHistory() {
+  const ev = events(S), cut = ev.slice(0, ui.shown); let last = '';
+  return h`<p class="dim">${plural(ev.length, 'viewing')}, newest first.</p>${cut.map(e => { const d = e.ts ? fmtDay(e.ts) + ' ' + new Date(e.ts).getFullYear() : 'Date not known', head = d !== last ? h`<h3 style="margin:20px 0 6px">${d}</h3>` : ''; last = d; return h`${head}${line(e.it, (e.ep ? epLabel(e.ep) + ' · ' + e.ep.name : 'Movie') + (e.again ? ' · Rewatch' : ''), e.ts ? fmtTime(e.ts) : '')}`; })}${ev.length > ui.shown ? h`<p style="text-align:center;margin-top:16px"><button class="btn soft" data-do="more">Show more</button></p>` : ''}`;
+}
+function viewFriends() {
+  const fr = Object.values(S.friends);
+  return h`<div class="panel"><h3>Share your profile</h3><p>There is no public profile here, so nobody sees your lists unless you send them a code.</p>${S.settings.privateProfile ? h`<p><b>Your profile is private.</b> Turn that off in Setup to make a code.</p>` : h`<button class="btn" data-do="myprofile">${icon('share')}Send my code</button>`}</div>
+  <div class="panel"><h3>Add a friend</h3><form data-form="code"><label class="field">Paste the code they sent you<textarea id="code" rows="3" required></textarea></label><button class="btn">Add</button></form></div>
+  ${fr.map(f => { const c = compareWith(S, f), sec = (t, l) => l.length ? h`<h3 style="margin:16px 0 8px">${t}</h3><div class="shelf">${l.map(x => { keep({ ...x, rating: 0 }); return card(S.items[x.id] || x); })}</div>` : ''; return h`<h2>Watch with ${f.name}</h2><p class="dim">${c.match != null ? c.match + '% taste match. ' : ''}List from ${fmtDay(f.updated)}. Ask for a new code to refresh it.</p>${sec('You both want to watch', c.both)}${sec(f.name + ' has seen, you want to', c.theySaw)}${sec('You have seen, ' + f.name + ' wants to', c.youSaw)}${sec('You have both seen', c.seenBoth.slice(0, 20))}${!c.both.length && !c.theySaw.length && !c.youSaw.length && !c.seenBoth.length ? h`<p>No titles in common yet.</p>` : ''}<button class="btn soft" data-do="unfriend" data-id="${f.id}">Remove ${f.name}</button>`; })}`;
+}
+function viewSetup() {
+  const st = S.settings, tick = (k, l) => h`<label class="tick"><input type="checkbox" data-setting="${k}" ${raw(st[k] ? 'checked' : '')}>${l}</label>`;
+  return h`<div class="panel"><h3>Bring your history</h3><p>Choose a file from Simkl, Trakt, TV Time, Letterboxd, IMDb, Netflix, MyAnimeList (also AniList and Kitsu in that format), a Reelmark backup, or any CSV with a title column. Zip files are fine.</p><button class="btn" data-do="import">Choose files</button><div id="imp"></div></div>
+  <div class="panel"><h3>Back up and export</h3><div class="row"><button class="btn soft" data-do="dl" data-v="json">Full backup (JSON)</button><button class="btn soft" data-do="dl" data-v="lists">Lists (CSV)</button><button class="btn soft" data-do="dl" data-v="history">History (CSV)</button><button class="btn soft" data-do="dl" data-v="rss">History (RSS)</button></div></div>
+  <div class="panel"><h3>Movies and recommendations</h3>${DEMO ? h`<p>In the real app you add a free TMDB key here. This preview does not need one.</p>` : h`<p>${Api.hasMovies() ? 'Your TMDB key is saved on this phone.' : 'These come from TMDB, which gives each person a free key.'}</p><ol class="steps"><li>Make a free account at <a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener">themoviedb.org</a>.</li><li>Open <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">its API settings</a> and request a key for personal use.</li><li>Paste the API key here.</li></ol><form data-form="tmdb"><label class="field">TMDB API key<input id="tmdb" type="password" autocomplete="off" value="${local.tmdb || ''}"></label><button class="btn">Check and save</button></form>`}</div>
+  <div class="panel"><h3>Google helper</h3><p>A small script in your own Google account. It keeps your devices in step, saves a monthly backup to Drive and email, emails you what airs today, gives you live calendar, RSS and JSON links, syncs MyAnimeList and accepts automatic tracking from Plex and Jellyfin.</p>
+  ${DEMO ? h`<p class="dim">This works in the real app, not in this preview.</p>` : h`${local.helper ? '' : h`<p>It takes about five minutes and is easier on a computer.</p><ol class="steps"><li><button class="btn soft" data-do="copyscript">Copy the helper script</button></li><li>Open <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">a new Google script</a>, delete what is there, paste, and save.</li><li>Choose Deploy, New deployment, Web app. Set "Execute as" to Me and "Who has access" to Anyone, then allow access. Google warns that the app is unverified, because it is your own script.</li><li>Open the web app link. It shows your private helper link, once. Paste it here.</li></ol>`}<form data-form="helper"><label class="field">Helper link<input id="helper" type="password" autocomplete="off" placeholder="https://script.google.com/macros/s/…/exec?k=…" value="${local.helper ? local.helper + '?k=' + local.token : ''}"></label><div class="row"><button class="btn">${local.helper ? 'Save' : 'Connect'}</button>${local.helper ? h`<button type="button" class="btn soft" data-do="sync">Sync now</button>` : ''}</div></form>
+  ${local.helper ? h`<p style="margin-top:12px"><small>${local.lastSync ? 'Last synced ' + fmtDay(local.lastSync) + ', ' + fmtTime(local.lastSync) : 'Not synced yet'}</small></p><div class="row"><button class="btn soft" data-do="copyfeed" data-v="ical">Copy calendar link</button><button class="btn soft" data-do="copyfeed" data-v="rss">Copy RSS link</button><button class="btn soft" data-do="copyfeed" data-v="json">Copy JSON link</button><button class="btn soft" data-do="copyfeed" data-v="scrobble">Copy auto-tracking link</button><button class="btn soft" data-do="backupnow">Back up to Drive now</button></div><p style="margin-top:10px"><small>Treat these links like passwords: anyone who has one can use it.</small></p><h3 style="margin-top:16px">MyAnimeList</h3><div class="row"><button class="btn soft" data-do="mallogin">Connect MyAnimeList</button><button class="btn soft" data-do="malsync">Sync MyAnimeList now</button></div>` : ''}`}</div>
+  <div class="panel"><h3>Preferences</h3><label class="field">Your name, shown to friends<input id="s-name" maxlength="40" data-setting="name" value="${st.name}"></label><label class="field">Anime titles in${select('s-lang', [['en', 'English'], ['romaji', 'Romaji'], ['ja', 'Japanese']], st.titleLang, 'data-setting="titleLang"')}</label>${DEMO ? '' : h`<label class="field">Country for "New on TV" and "In theatres"${select('s-country', [['IN', 'India'], ['US', 'United States'], ['GB', 'United Kingdom'], ['CA', 'Canada'], ['AU', 'Australia'], ['JP', 'Japan'], ['KR', 'South Korea'], ['DE', 'Germany'], ['FR', 'France'], ['ES', 'Spain'], ['BR', 'Brazil']], local.country || 'US', 'data-country="1"')}</label>`}
+  ${tick('autoPaste', 'Search what I copied when I open Discover')}${tick('privateProfile', 'Private profile: never make a friend code')}${tick('shareRatings', 'Include my ratings in friend codes')}${tick('shareWatched', 'Include what I watched in friend codes')}</div>
+  <div class="panel"><h3>Start over</h3><p>Deletes everything saved on this phone. Download a backup first.</p><button class="btn soft" data-do="wipe">Delete my data</button></div>`;
+}
+const FEATURES = [['Works here', ['Rewatch tracking with sessions, episode progress and history', 'Watchlists: 5 lists each for TV, anime and movies', 'Personal recommendations from your own ratings', 'Your own lists and lists that fill themselves, with no limit on number or size', 'Anime titles in English, Romaji or Japanese', 'Favourites', 'Year and month in review for every year and month', 'RSS, JSON and CSV export, plus JSON restore', 'No ads, private by default', 'Watch with friends, by exchanging codes', 'Quick edit: bulk move, bulk remove and typed ratings', 'All-time stats, heatmap, streaks and viewer type', 'Search from what you copied, links included', 'Import from Simkl, Trakt, TV Time, Letterboxd, IMDb, Netflix, MyAnimeList and CSV', 'Dashboard, history, calendar, countdowns and catalogue', 'Reviews and 140-character memos']],
+  ['Needs the free Google helper', ['Monthly JSON backup to Google Drive and email', 'Two-way MyAnimeList sync', 'Calendar link that updates itself, with alerts on iPhone and Apple Watch', 'Live RSS and JSON links for other apps', 'Daily email of what airs', 'Sync between devices', 'Automatic tracking from Jellyfin, Plex and anything that can send a web request. Plex only sends these reports to Plex Pass members']],
+  ['Works differently or only partly', ['Automatic tracking from Netflix, Crunchyroll and other phone apps is not possible, because those apps do not report what you watch. Import your Netflix file instead', 'Alerts come from your calendar and email, not from app notifications', 'Posting to social networks opens the share sheet; it does not post by itself', 'Following people and finding lists works by codes from people you know. There is no public community to browse', 'Charts use TMDB popularity and ratings, without box office figures']],
+  ['Cannot be copied', ['Simkl\'s Discord channel, its PRO and VIP badges and its priority support exist only inside Simkl']]];
+const viewAbout = () => h`${FEATURES.map(([t, l]) => h`<div class="panel"><h3>${t}</h3><ul class="steps">${l.map(x => h`<li>${x}</li>`)}</ul></div>`)}
+  <div class="panel"><h3>Credits</h3><p>TV and anime data from <a href="https://www.tvmaze.com" target="_blank" rel="noopener">TVmaze</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA</a>.</p>${DEMO ? '' : h`<p><img src="https://www.themoviedb.org/assets/2/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg" alt="TMDB" width="130"></p>`}<p>This product uses the TMDB API but is not endorsed or certified by TMDB.</p><p>Japanese and Romaji titles from <a href="https://jikan.moe" target="_blank" rel="noopener">Jikan</a>.</p><p class="dim">Reelmark is independent. It is not connected to Simkl or any other tracker.</p></div>`;
+
+/* ---------- moving between screens ---------- */
+const TABS = [['home', 'Home', 'home'], ['calendar', 'Calendar', 'cal'], ['discover', 'Discover', 'find'], ['lists', 'Lists', 'lists'], ['you', 'You', 'you']];
+const VIEWS = { home: [viewHome, 'Reelmark'], calendar: [viewCalendar, 'Calendar'], discover: [viewDiscover, 'Discover'], lists: [viewLists, 'Lists'], you: [viewYou, 'You'], review: [viewReview, 'In review', 'you'], history: [viewHistory, 'History', 'you'], friends: [viewFriends, 'Friends', 'you'], setup: [viewSetup, 'Setup', 'you'], about: [viewAbout, 'Features', 'you'] };
+let route = '', trail = 0; const scrolls = {};
+function render() {
+  const x = location.hash.slice(1) || 'home', same = x === route; if (!same) { scrolls[route] = scrollY; Object.assign(ui, { shown: 60, edit: false, moreUp: '' }); ui.picked.clear(); route = x; }
+  const y = scrollY, id = x.slice(2), sub = /^[tl]-/.test(x), v = VIEWS[x] || VIEWS.home, l = x[0] === 'l' && sub ? S.lists[id] : null, open = same && document.querySelector('details[open]') ? [...document.querySelectorAll('details')].map(d => d.open) : null;
+  const heatX = $('#heat') ? $('#heat').scrollLeft : 1e4;
+  $('#bar').innerHTML = h`<div>${sub || v[2] ? h`<button data-do="back" data-up="${v[2] || (x[0] === 'l' ? 'lists' : 'home')}" aria-label="Back">${icon('back')}</button>` : ''}<h1>${sub ? (x[0] === 't' ? '' : l ? l.name : 'Favourites') : v[1]}</h1>${DEMO && !sub ? h`<span class="try">Preview with made-up titles</span>` : ''}</div>`.s;
+  $('#view').innerHTML = (sub ? (x[0] === 't' ? viewTitle(id) : viewList(id)) : v[0]()).s;
+  $('#nav').innerHTML = TABS.map(([k, n, i]) => h`<a href="#${k}" ${raw(k === x || v[2] === k && !sub ? 'aria-current="page"' : '')}>${icon(i)}${n}</a>`.s).join('');
+  if (open) document.querySelectorAll('details').forEach((d, i) => { if (open[i] !== undefined) d.open = open[i]; });
+  if ($('#heat')) $('#heat').scrollLeft = heatX;
+  scrollTo(0, same ? y : sub ? 0 : TABS.some(t => t[0] === x) ? scrolls[x] || 0 : 0);
+  if (x === 'home' && $('#today')) { fill('#today', () => cached('today', Api.today), r => { keep(r); return card(r, r.airs ? fmtTime(r.airs) + (r.network ? ', ' + r.network : '') : null, r.ep); }); fill('#theatres', () => cached('theatres', Api.theatres), r => { keep(r); return chartCard(r); }); }
+  if (x === 'discover') { if (ui.find) runSearch(); else { fill('#recs', getRecs, r => { keep(r); return recCard(r); }); ui.charts.page = 1; fill('#charts', () => Api.browse(chartQuery()), r => { keep(r); return chartCard(r); }); } }
+}
+const memo = {}; const cached = (k, f) => memo[k] && memo[k].t > now() - 18e5 ? memo[k].p : (memo[k] = { t: now(), p: f().catch(e => { delete memo[k]; throw e; }) }).p;
+addEventListener('hashchange', () => { trail++; if ($('#dlg').open) $('#dlg').close(); render(); if (location.hash === '#discover') autoPaste(); });
+function dialog(html) { $('#dlg').innerHTML = html.s; if (!$('#dlg').open) $('#dlg').showModal(); }
+function ask(title, body, yes, fn) { dialog(h`<h2>${title}</h2><p>${body}</p><div class="row end"><button class="btn soft" data-do="close">Cancel</button><button class="btn" data-do="yes">${yes}</button></div>`); ask.fn = fn; }
+
+/* ---------- sharing ---------- */
+const b64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+const un64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+async function pack(o) { return 'RM1.' + b64(new Uint8Array(await new Response(new Blob([JSON.stringify(o)]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer())); }
+async function unpack(s) { const m = String(s).match(/RM1\.([\w-]+)/); if (!m) throw new Error('That is not a Reelmark code.'); try { return JSON.parse(new TextDecoder().decode(await inflate(un64(m[1]), 'deflate-raw'))); } catch (e) { throw new Error('That code is damaged or cut short. Copy all of it and try again.'); } }
+async function copy(text, msg) { try { await navigator.clipboard.writeText(text); toast(msg || 'Copied'); } catch (e) { dialog(h`<h2>Copy this</h2><textarea rows="6" readonly>${text}</textarea><div class="row end" style="margin-top:12px"><button class="btn" data-do="close">Close</button></div>`); } }
+async function share(text) { if (navigator.share && !DEMO) { try { await navigator.share({ text }); return; } catch (e) { if (e.name === 'AbortError') return; } } copy(text, 'Copied. Paste it anywhere to share.'); }
+const cleanName = s => String(s || '').slice(0, 80);
+async function useCode(s) {
+  const o = await unpack(s), okId = i => typeof i === 'string' && /^(tv|mv|x)\d+$/.test(i);
+  if (o.t === 'profile') { const f = { id: 'f' + hash(o.name), name: cleanName(o.name), items: (o.items || []).filter(i => okId(i[0])).map(i => [i[0], String(i[1]), KINDS[i[2]] ? i[2] : 'tv', +i[3] || 0, STATUS[i[4]] ? i[4] : '', +i[5] || 0, +i[6] || 0]), updated: now() }; S.friends[f.id] = f; delete S.deleted[f.id]; save(); render(); toast(f.name + ' added'); }
+  else if (o.t === 'list') { const l = { id: 'l' + uid(), name: cleanName(o.name), note: String(o.note || '').slice(0, 300), by: cleanName(o.by), items: [], refs: {}, updated: now() }; (o.items || []).filter(i => okId(i[0])).forEach(i => { l.items.push(i[0]); l.refs[i[0]] = { id: i[0], title: String(i[1]), kind: KINDS[i[2]] ? i[2] : 'tv', year: +i[3] || 0, ids: {} }; keep(l.refs[i[0]]); }); S.lists[l.id] = l; save(); location.hash = '#l-' + l.id; }
+  else throw new Error('That is not a Reelmark code.');
+}
+let pasted = '';
+async function autoPaste(force) {
+  if (!force && (!S.settings.autoPaste || DEMO || ui.find)) return;
+  try { const t = (await navigator.clipboard.readText()).trim(); if (!t || t.length > 300 || (!force && t === pasted)) return; pasted = t; if (/^RM1\./.test(t)) return; if (location.hash !== '#discover') return; ui.find = t; render(); }
+  catch (e) { if (force) { $('#q').focus(); toast('Press and hold the search box, then tap Paste.'); } }
+}
+async function download(name, text, type) {
+  if (DEMO) { const d = window.claude && await window.claude.use('downloads'); if (!d) return copy(text, 'Copied. This view cannot save files.'); try { await d.save({ filename: name, data: text }); } catch (e) { toast('The file was not saved.'); } return; }
+  const f = new File([text], name, { type }); // iPhone home-screen apps save through the share sheet
+  if (navigator.canShare && navigator.canShare({ files: [f] }) && /iPhone|iPad|Android/.test(navigator.userAgent)) { try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 6e4);
+}
+
+/* ---------- the Google helper ---------- */
+async function helper(cmd, data) {
+  let r; try { r = await fetch(local.helper, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ k: local.token, do: cmd, ...data }) }); } catch (e) { throw new Error('The Google helper did not answer. Check the link and your connection.'); }
+  let j; try { j = await r.json(); } catch (e) { throw new Error('The helper link does not work. Make sure it was deployed for "Anyone".'); }
+  if (j.error) throw new Error(j.error); return j;
+}
+let syncing = false;
+async function syncNow(quiet) {
+  if (!local.helper || syncing) return; syncing = true;
+  try {
+    let r = await helper('pull');
+    for (let n = 0; n < 4; n++) { if (r.state) S = mergeStates(S, r.state); r = await helper('push', { rev: r.rev, state: S }); if (!r.conflict) break; }
+    if (r.conflict) throw new Error('Another device was saving at the same time. Try again.');
+    if (r.inbox && r.inbox.length) await takeInbox(r.inbox);
+    local.lastSync = now(); saveLocal(); await flush(); if (!quiet) toast('Synced'); if (!document.activeElement || !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) render();
+  } catch (e) { if (!quiet) toast(e.message); } finally { syncing = false; }
+}
+// Things a media player reported that are not in the library yet.
+async function takeInbox(list) { const done = []; for (const q of list) { try { if (!applyScrobble(S, q, q.ts)) { const hit = (q.ids && q.ids.imdb && q.type === 'movie' && await Api.fromUrl(q.ids.imdb)) || (await Api.search(q.title, q.type === 'movie' ? 'movie' : '')).find(x => isMovie(x) === (q.type === 'movie')); if (hit) { const it = await Api.get(hit.id); if (!S.items[it.id]) { it.added = now(); it.seen = {}; S.items[it.id] = it; } const e = isMovie(it) ? 'm' : q.s + 'x' + q.e; if (e === 'm' || eps(it).some(p => epKey(p) === e)) mark(S.items[it.id], [e], q.ts); } } done.push(q.ts); } catch (e) { if (!e.needKey) break; } } if (done.length) { await helper('clearInbox', { ts: done }); save(); } }
+async function malSync() {
+  toast('Reading MyAnimeList…'); const r = await helper('malList'), p = malPlan(S, r.list, now());
+  for (let i = 0; i < p.push.length; i += 50) { toast('Updating MyAnimeList, ' + i + ' of ' + p.push.length); await helper('malUpdate', { items: p.push.slice(i, i + 50) }); }
+  malApply(S, p, now()); save(); render();
+  dialog(h`<h2>MyAnimeList is in step</h2><p>${plural(p.push.length, 'change')} sent, ${plural(p.pull.length, 'change')} received.</p>${p.missing.length ? h`<p>${plural(p.missing.length, 'title')} on MyAnimeList ${p.missing.length === 1 ? 'is' : 'are'} not in your library.</p>` : ''}<div class="row end"><button class="btn soft" data-do="close">Close</button>${p.missing.length ? h`<button class="btn" data-do="yes">Add them</button>` : ''}</div>`);
+  ask.fn = () => doImport(p.missing.map(m => { const z = seasonOf(m.title); return { type: m.movie ? 'movie' : 'anime', title: z.base, season: z.season, ids: { mal: m.id }, count: m.eps, rating: m.score, list: { watching: 'watching', plan_to_watch: 'plan', completed: 'done', on_hold: 'hold', dropped: 'dropped' }[m.status], at: 0 }; }));
+}
+async function doImport(recs) {
+  dialog(h`<h2>Importing</h2><p id="ip">Starting…</p><div class="meter" style="height:12px"><i id="ib" style="width:0"></i></div><p style="margin-top:12px"><small>Keep the app open. A big library can take several minutes, because the title service limits how fast it can be asked.</small></p>`);
+  const r = await runImport(S, recs, Api, (i, n, t) => { if ($('#ib')) { $('#ib').style.width = i / n * 100 + '%'; $('#ip').textContent = i + ' of ' + n + (t ? ': ' + t : ''); } if (i % 25 === 0) save(); });
+  save(); render();
+  dialog(h`<h2>Import finished</h2><p>${plural(r.titles, 'title')} and ${plural(r.watches, 'viewing')} added.</p>${r.needKey ? h`<p>Movies were left out because there is no TMDB key yet. Add it in Setup, then import the same file again. Nothing will be doubled.</p>` : ''}${r.missed.length ? h`<details><summary>${plural(r.missed.length, 'entry').replace('entrys', 'entries')} not matched</summary><ul>${[...new Set(r.missed)].slice(0, 200).map(x => h`<li>${x}</li>`)}</ul></details>` : ''}<div class="row end"><button class="btn" data-do="close">Done</button></div>`);
+}
+$('#file').addEventListener('change', async e => {
+  const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
+  try { let recs = [], state = null; for (const f of files) { const r = await readFile(f); recs = recs.concat(r.recs); state = r.state || state; }
+    if (state) { const n = Object.keys(state.items).length; ask('Restore this backup?', plural(n, 'title') + ' will be combined with what is on this phone. The newest change to each title wins.', 'Restore', () => { S = mergeStates(S, state); save(); render(); $('#dlg').close(); toast('Backup restored'); }); }
+    else await doImport(recs);
+  } catch (x) { dialog(h`<h2>That file did not work</h2><p>${x.message}</p><div class="row end"><button class="btn" data-do="close">Close</button></div>`); }
+});
+
+/* ---------- taps ---------- */
+const item = d => S.items[d.id] || temp[d.id];
+const DO = {
+  set(d) { if (d.k.startsWith('list:')) { const it = S.items[d.k.slice(5)] || temp[d.k.slice(5)]; if (it.list === d.v) return; change(it, 'Moved to ' + STATUS[d.v], i => { i.list = d.v; if (isMovie(i)) { if (d.v === 'done') { i.seen = i.seen || {}; if (!('m' in i.seen)) i.seen.m = now(); } } }); }
+    else { const p = d.k.split('.'); (p[1] ? ui[p[0]] : ui)[p[1] || p[0]] = d.v; if (d.k === 'kind' && d.v === 'movie' && ui.status === 'watching') ui.status = 'plan'; if (d.k === 'period') ui.pshift = 0; ui.picked.clear(); } render(); },
+  tear(d, el) { const it = S.items[d.id]; el.closest('.ticket').classList.add('torn'); setTimeout(() => { change(it, d.ep === 'm' ? 'Marked as watched' : 'Marked ' + epLabel({ s: +d.ep.split('x')[0], n: +d.ep.split('x')[1] }) + ' as watched', i => mark(i, [d.ep], now())); render(); }, matchMedia('(prefers-reduced-motion:reduce)').matches ? 0 : 330); },
+  ep(d) { const it = item(d), on = d.ep in currentSeen(it); change(it, on ? 'Unmarked' : 'Marked as watched', i => on ? unmark(i, [d.ep]) : mark(i, [d.ep], now())); render(); },
+  season(d) { const it = item(d), k = eps(it).filter(e => e.s === +d.v && epTime(e) <= now()).map(epKey), all = k.every(x => x in currentSeen(it)); ui.season = { id: d.id, s: +d.v }; change(it, all ? 'Season unmarked' : 'Season marked as watched', i => all ? unmark(i, k) : mark(i, k, now())); render(); },
+  movie(d) { const it = item(d), on = 'm' in currentSeen(it); change(it, on ? 'Unmarked' : 'Marked as watched', i => on ? unmark(i, ['m']) : mark(i, ['m'], now())); render(); },
+  rate(d) { const it = item(d), v = +d.v; change(it, it.rating === v ? 'Rating removed' : 'Rated ' + v + ' of 10', i => { i.rating = i.rating === v ? 0 : v; if (!i.list) { if (isMovie(i)) mark(i, ['m'], now()); else i.list = 'watching'; } }); render(); },
+  fav(d) { const it = item(d); change(it, it.fav ? 'Removed from favourites' : 'Added to favourites', i => { i.fav = !i.fav; i.list = i.list || 'plan'; }); render(); },
+  rw(d) { change(item(d), 'Rewatch started', i => startRewatch(i, now())); render(); },
+  stoprw(d) { change(item(d), 'Rewatch stopped', i => { const r = activeRewatch(i); if (Object.keys(r.seen).length) r.end = now(); else i.rewatches.splice(i.rewatches.indexOf(r), 1); }); render(); },
+  remove(d) { const it = S.items[d.id]; drop([d.id]); toast('Removed from your library', () => { S.items[it.id] = touch(it, now()); delete S.deleted[it.id]; save(); render(); }); render(); },
+  skip(d) { S.skipped[d.id] = 1; save(); render(); },
+  tolist(d) { const ls = Object.values(S.lists).filter(l => !l.auto); dialog(h`<h2>Add to a list</h2>${ls.map(l => h`<label class="tick"><input type="checkbox" data-inlist="${l.id}" data-id="${d.id}" ${raw((l.items || []).includes(d.id) ? 'checked' : '')}>${l.name}</label>`)}${ls.length ? '' : h`<p>You have no lists yet.</p>`}<div class="row end"><button class="btn soft" data-do="newlist">New list</button><button class="btn" data-do="close">Done</button></div>`); },
+  newlist() { listDialog({}); }, editlist(d) { listDialog(S.lists[d.id]); },
+  dellist(d) { const l = S.lists[d.id]; delete S.lists[d.id]; S.deleted[d.id] = now(); save(); location.hash = '#lists'; toast('List deleted', () => { l.updated = now(); delete S.deleted[l.id]; S.lists[l.id] = l; save(); render(); }); },
+  async sharelist(d) { const fav = d.id === 'favourites', l = fav ? { name: 'Favourites' } : S.lists[d.id], it = fav ? Object.values(S.items).filter(i => i.fav && i.list) : listItems(S, l); share(l.name + ': ' + it.slice(0, 10).map(T).join(', ') + (it.length > 10 ? ' and more' : '') + '\n\nAdd it in Reelmark with this code:\n' + await pack({ v: 1, t: 'list', name: l.name, note: l.note, by: S.settings.name, items: it.map(i => [i.id, i.title, i.kind, i.year || 0]) })); },
+  addcode() { dialog(h`<h2>Add a shared list</h2><form data-form="code"><label class="field">Paste the code<textarea id="code" rows="4" required></textarea></label><div class="row end"><button type="button" class="btn soft" data-do="close">Cancel</button><button class="btn">Add</button></div></form>`); },
+  async myprofile() { share('Compare what we both want to watch. Paste this in Reelmark, under Friends:\n' + await pack(shareProfile(S))); },
+  unfriend(d) { const f = S.friends[d.id]; delete S.friends[d.id]; S.deleted[d.id] = now(); save(); render(); toast(f.name + ' removed', () => { delete S.deleted[f.id]; f.updated = now(); S.friends[f.id] = f; save(); render(); }); },
+  share(d) { const it = item(d), e = !isMovie(it) && events({ items: { x: it } })[0]; share([it.list === 'done' ? 'I watched ' : it.list === 'watching' ? 'I am watching ' : '', T(it), it.year ? ' (' + it.year + ')' : '', e && e.ep && it.list === 'watching' ? ', up to ' + epLabel(e.ep) : '', it.rating ? '. My rating: ' + it.rating + '/10' : ''].join('') + (it.memo ? '\n' + it.memo : '') + (it.review ? '\n\n' + it.review : '')); },
+  sharereview() { const [a, b, l] = periodRange(ui.pshift), s = stats(S, a, b); share('My ' + l + ' on screen: ' + dur(s.minutes) + ', ' + plural(s.episodes, 'episode') + ' and ' + plural(s.movies, 'movie') + '. Most watched: ' + s.titles.slice(0, 3).map(x => T(S.items[x[0]])).join(', ') + '.'); },
+  back(d) { if (trail > 0) { trail -= 2; history.back(); } else location.hash = '#' + d.up; },
+  month(d) { ui.month += +d.v; ui.day = ''; render(); }, day(d) { ui.day = ui.day === d.v ? '' : d.v; render(); }, shift(d) { ui.pshift += +d.v; render(); },
+  more() { ui.shown += 60; render(); }, edit() { ui.edit = !ui.edit; ui.picked.clear(); render(); },
+  pickall() { const boxes = [...document.querySelectorAll('[data-pick]')], all = boxes.every(b => b.checked); boxes.forEach(b => { b.checked = !all; all ? ui.picked.delete(b.dataset.pick) : ui.picked.add(b.dataset.pick); }); },
+  async morecharts(d, el) { el.disabled = true; ui.charts.page++; try { const r = await Api.browse(chartQuery()); r.forEach(keep); $('#charts').insertAdjacentHTML('beforeend', r.map(x => chartCard(x).s).join('')); el.disabled = !r.length; if (!r.length) el.textContent = 'That is all'; } catch (e) { toast(e.message); el.disabled = false; } },
+  paste() { autoPaste(true); }, clearfind() { ui.find = ''; render(); }, retry() { render(); }, reload(d) { delete temp[d.id]; render(); },
+  undo() { const f = undoFn; $('#toast').classList.remove('on'); undoFn = null; if (f) f(); }, close() { $('#dlg').close(); }, yes() { ask.fn && ask.fn(); },
+  import() { $('#file').click(); },
+  dl(d) { const t = now(), day = localDay(t); ({ json: () => download('reelmark-backup-' + day + '.json', JSON.stringify(S), 'application/json'), lists: () => download('reelmark-lists-' + day + '.csv', '\ufeff' + makeListCSV(Object.values(S.items).filter(i => i.list), t), 'text/csv'), history: () => download('reelmark-history-' + day + '.csv', '\ufeff' + makeHistoryCSV(S), 'text/csv'), rss: () => download('reelmark-history.rss', makeRSS(S, t), 'application/rss+xml'), ics: () => download('reelmark-calendar.ics', makeICS(S, t), 'text/calendar') })[d.v](); },
+  copyfeed(d) { copy(local.helper + '?k=' + local.token + '&f=' + d.v, d.v === 'ical' ? 'Copied. On iPhone: Calendar, Calendars, Add Calendar, Add Subscription Calendar.' : 'Link copied'); },
+  async copyscript() { const r = await fetch('google-helper.txt'); if (!r.ok) throw new Error('The script did not load. Try again.'); copy(await r.text(), 'Script copied'); },
+  sync() { syncNow(); }, async backupnow() { try { await syncNow(true); await helper('backup'); toast('Backup saved to your Drive and emailed'); } catch (e) { toast(e.message); } },
+  async mallogin() { try { const r = await helper('malLogin'); dialog(h`<h2>Connect MyAnimeList</h2><p>Sign in on MyAnimeList and allow access. When it says you are connected, come back here and tap Sync MyAnimeList now.</p><div class="row end"><a class="btn" href="${/^https:/.test(r.url) ? r.url : '#setup'}" target="_blank" rel="noopener">Open MyAnimeList</a></div>`); } catch (e) { toast(e.message); } },
+  async malsync() { try { await malSync(); } catch (e) { toast(e.message); } },
+  wipe() { ask('Delete everything on this phone?', 'This cannot be undone.' + (local.helper ? ' The copy in your Google Drive stays, and this phone will be disconnected from it.' : ''), 'Delete', async () => { S = newState(); local = { country: local.country }; saveLocal(); await flush(); $('#dlg').close(); location.hash = '#home'; render(); }); },
+};
+function drop(ids) { ids.forEach(id => { const it = S.items[id]; if (!it) return; temp[id] = { ...it, list: '', seen: {}, rewatches: [], rating: 0, fav: false }; delete S.items[id]; S.deleted[id] = Math.max(now(), it.updated || 0); }); save(); }
+document.addEventListener('click', e => { const b = e.target.closest('[data-do]'); if (b) { e.preventDefault(); const r = DO[b.dataset.do](b.dataset, b); if (r && r.catch) r.catch(x => toast(x.message)); } });
+document.addEventListener('submit', async e => {
+  e.preventDefault(); const f = e.target.dataset.form;
+  try {
+    if (f === 'search') { ui.find = $('#q').value; $('#q').blur(); render(); }
+    if (f === 'code') { const c = $('#code').value; await useCode(c); $('#dlg').close(); }
+    if (f === 'list') { const id = e.target.dataset.id || 'l' + uid(), l = S.lists[id] || { id, items: [] }; l.name = $('#l-name').value.trim() || 'Untitled'; l.note = $('#l-note').value.trim(); l.auto = $('#l-auto').checked; if (l.auto) { l.rules = {}; for (const k of ['kind', 'status', 'genre', 'minRating', 'from', 'to']) l.rules[k] = $('#r-' + k).value.trim(); l.rules.fav = $('#r-fav').checked; } l.updated = now(); S.lists[id] = l; save(); $('#dlg').close(); if (/^t-/.test(route) && !l.auto) { l.items.push(route.slice(2)); const it = S.items[route.slice(2)] || temp[route.slice(2)]; if (!it.list) (l.refs = l.refs || {})[it.id] = { id: it.id, title: it.title, kind: it.kind, year: it.year, img: it.img, ids: it.ids }; toast('Added to ' + l.name); } else if (location.hash === '#l-' + id) render(); else location.hash = '#l-' + id; }
+    if (f === 'tmdb') { local.tmdb = $('#tmdb').value.trim(); if (local.tmdb) { try { await Api.checkKey(); } catch (x) { local.tmdb = ''; throw x; } } saveLocal(); delete memo.theatres; toast(local.tmdb ? 'Movies and recommendations are on' : 'Key removed'); render(); }
+    if (f === 'helper') { const m = $('#helper').value.trim().match(/^(https:\/\/script\.google(?:usercontent)?\.com\/\S+?\/exec)\?k=([\w-]+)$/); if (!m) throw new Error('That does not look like the helper link. It ends with ?k= and a long code.'); const old = [local.helper, local.token]; [local.helper, local.token] = [m[1], m[2]]; try { await helper('ping'); } catch (x) { [local.helper, local.token] = old; throw x; } saveLocal(); render(); await syncNow(); }
+  } catch (x) { toast(x.message); }
+});
+document.addEventListener('change', e => {
+  const t = e.target, d = t.dataset;
+  if (d.set) DO.set({ k: d.set, v: t.value });
+  else if (d.setting) { S.settings[d.setting] = t.type === 'checkbox' ? t.checked : t.value.trim(); S.settings.updated = now(); save(); }
+  else if (d.country) { local.country = t.value; saveLocal(); delete memo.today; delete memo.theatres; }
+  else if (d.pick) t.checked ? ui.picked.add(d.pick) : ui.picked.delete(d.pick);
+  else if (d.rate) { const v = Math.round(+t.value); if (t.value !== '' && !(v >= 1 && v <= 10)) { toast('Ratings go from 1 to 10.'); t.value = S.items[d.rate].rating || ''; return; } S.items[d.rate].rating = v || 0; t.value = v || ''; touch(S.items[d.rate]); save(); }
+  else if (d.note) { const it = item(d); change(it, '', i => { i[d.note] = t.value.trim(); i.list = i.list || 'plan'; }); }
+  else if (d.mal) { const it = item(d), n = +((t.value.match(/\d+/) || [])[0] || 0); change(it, '', i => { i.mal = i.mal || {}; if (n) i.mal[d.mal] = n; else delete i.mal[d.mal]; i.list = i.list || 'plan'; }); }
+  else if (d.inlist) { const l = S.lists[d.inlist]; l.items = (l.items || []).filter(x => x !== d.id); if (t.checked) { l.items.push(d.id); const it = item(d); if (!it.list) (l.refs = l.refs || {})[it.id] = { id: it.id, title: it.title, kind: it.kind, year: it.year, img: it.img, ids: it.ids }; } l.updated = now(); save(); }
+  else if (t.id === 'l-auto') $('#rules').hidden = !t.checked;
+  else if (d.bulk && t.value) { const ids = [...ui.picked].filter(i => S.items[i]), act = t.value; t.value = ''; if (!ids.length) return toast('Select some titles first.'); const old = JSON.stringify(ids.map(i => S.items[i]));
+    if (act === 'remove') drop(ids); else ids.forEach(i => { S.items[i].list = act.slice(5); touch(S.items[i]); }); save(); ui.picked.clear(); render();
+    toast(plural(ids.length, 'title') + (act === 'remove' ? ' removed' : ' moved'), () => { JSON.parse(old).forEach(i => { S.items[i.id] = touch(i, now()); delete S.deleted[i.id]; }); save(); render(); }); }
+});
+let typeT; document.addEventListener('input', e => { if (e.target.id === 'q') { clearTimeout(typeT); const v = e.target.value; typeT = setTimeout(() => { if (v === ui.find || (v.trim().length < 2 && v)) return; ui.find = v; if (!v) return render(); if (!$('#results')) return; $('#results').innerHTML = '<p class="dim">Searching…</p>'; runSearch(); }, 450); } });
+document.addEventListener('toggle', e => { if (e.target.dataset && e.target.dataset.season && e.target.open && route[0] === 't') ui.season = { id: route.slice(2), s: +e.target.dataset.season }; }, true);
+
+(async () => {
+  try { local = JSON.parse(localStorage.getItem('reelmark-local') || '{}'); } catch (e) { }
+  if (!local.country) local.country = (navigator.language.split('-')[1] || 'US').toUpperCase();
+  try { const s = await store('readonly', s => s.get('state')); if (s) S = Object.assign(newState(), s, { settings: Object.assign(newState().settings, s.settings) }); else if (DEMO) S = window.DemoApi.seed(); } catch (e) { if (DEMO) S = window.DemoApi.seed(); }
+  render();
+  if (!DEMO) { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { }); if (local.helper) await syncNow(true); refreshAll(); }
+})();

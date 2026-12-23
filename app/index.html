@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Reelmark</title>
+<meta name="claude:search" content="A free, ad-free tracker for TV shows, anime and movies. You mark episodes as watched by tearing tickets, keep lists, see a release calendar, viewing stats and a year in review, and import history from other trackers. Cinema-ticket look in velvet red and ticket yellow. Also known as a watchlist app, episode tracker or show tracker.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#7d1130">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Reelmark">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders:wght@700;800&family=Figtree:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="bar"></div>
+<main id="view" tabindex="-1"><p class="wait">Opening your library…</p></main>
+<nav id="nav" aria-label="Main"></nav>
+<div id="toast" role="status" aria-live="polite"></div>
+<dialog id="dlg"></dialog>
+<input type="file" id="file" hidden multiple accept=".csv,.json,.xml,.gz,.zip">
+<script src="core.js"></script>
+<script src="api.js"></script>
+<script src="importers.js"></script>
+<!--demo-->
+<script src="ui.js"></script>
+</body>
+</html>
