@@ -384,13 +384,23 @@ $('#file').addEventListener('change', async e => {
 });
 
 /* ---------- taps ---------- */
+// Marking an episode also marks every earlier one that is out, in all seasons. Their dates stay "not known", so today's numbers are not inflated.
+function earlier(it, keys) {
+  const seen = currentSeen(it), all = eps(it), last = Math.max(...keys.map(k => all.findIndex(e => epKey(e) === k)));
+  return all.slice(0, Math.max(0, last)).filter(e => epTime(e) <= now() && !(epKey(e) in seen) && !keys.includes(epKey(e))).map(epKey);
+}
+const labelOf = k => { const [s, n] = k.split('x'); return epLabel({ s: +s, n: +n }); };
+function markUpTo(it, keys, what) {
+  const before = earlier(it, keys);
+  change(it, what + (before.length ? ' and ' + plural(before.length, 'earlier episode') : '') + ' marked as watched', i => { if (before.length) mark(i, before, 0); mark(i, keys, now()); });
+}
 const item = d => S.items[d.id] || temp[d.id];
 const DO = {
   set(d) { if (d.k.startsWith('list:')) { const it = S.items[d.k.slice(5)] || temp[d.k.slice(5)]; if (it.list === d.v) return; change(it, 'Moved to ' + STATUS[d.v], i => { i.list = d.v; if (isMovie(i)) { if (d.v === 'done') { i.seen = i.seen || {}; if (!('m' in i.seen)) i.seen.m = now(); } } }); }
     else { const p = d.k.split('.'); (p[1] ? ui[p[0]] : ui)[p[1] || p[0]] = d.v; if (d.k === 'kind' && d.v === 'movie' && ui.status === 'watching') ui.status = 'plan'; if (d.k === 'period') ui.pshift = 0; ui.picked.clear(); } render(); },
-  tear(d, el) { const it = S.items[d.id]; el.closest('.ticket').classList.add('torn'); setTimeout(() => { change(it, d.ep === 'm' ? 'Marked as watched' : 'Marked ' + epLabel({ s: +d.ep.split('x')[0], n: +d.ep.split('x')[1] }) + ' as watched', i => mark(i, [d.ep], now())); render(); }, matchMedia('(prefers-reduced-motion:reduce)').matches ? 0 : 330); },
-  ep(d) { const it = item(d), on = d.ep in currentSeen(it); change(it, on ? 'Unmarked' : 'Marked as watched', i => on ? unmark(i, [d.ep]) : mark(i, [d.ep], now())); render(); },
-  season(d) { const it = item(d), k = eps(it).filter(e => e.s === +d.v && epTime(e) <= now()).map(epKey), all = k.every(x => x in currentSeen(it)); ui.season = { id: d.id, s: +d.v }; change(it, all ? 'Season unmarked' : 'Season marked as watched', i => all ? unmark(i, k) : mark(i, k, now())); render(); },
+  tear(d, el) { const it = S.items[d.id]; el.closest('.ticket').classList.add('torn'); setTimeout(() => { if (d.ep === 'm') change(it, 'Marked as watched', i => mark(i, ['m'], now())); else markUpTo(it, [d.ep], labelOf(d.ep)); render(); }, matchMedia('(prefers-reduced-motion:reduce)').matches ? 0 : 330); },
+  ep(d) { const it = item(d), on = d.ep in currentSeen(it); if (on) change(it, 'Unmarked', i => unmark(i, [d.ep])); else markUpTo(it, [d.ep], labelOf(d.ep)); render(); },
+  season(d) { const it = item(d), k = eps(it).filter(e => e.s === +d.v && epTime(e) <= now()).map(epKey), all = k.every(x => x in currentSeen(it)); ui.season = { id: d.id, s: +d.v }; if (all) change(it, 'Season unmarked', i => unmark(i, k)); else markUpTo(it, k, 'Season ' + d.v); render(); },
   movie(d) { const it = item(d), on = 'm' in currentSeen(it); change(it, on ? 'Unmarked' : 'Marked as watched', i => on ? unmark(i, ['m']) : mark(i, ['m'], now())); render(); },
   rate(d) { const it = item(d), v = +d.v; change(it, it.rating === v ? 'Rating removed' : 'Rated ' + v + ' of 10', i => { i.rating = i.rating === v ? 0 : v; if (!i.list) { if (isMovie(i)) mark(i, ['m'], now()); else i.list = 'watching'; } }); render(); },
   fav(d) { const it = item(d); change(it, it.fav ? 'Removed from favourites' : 'Added to favourites', i => { i.fav = !i.fav; i.list = i.list || 'plan'; }); render(); },
