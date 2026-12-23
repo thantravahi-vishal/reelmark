@@ -1,0 +1,146 @@
+
+/* ---------- iPhone notifications (Web Push: RFC 8291 and 8292). Apps Script has no built-in for this, so the maths is here. ---------- */
+var P = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffn, Q = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+var G = [0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296n, 0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5n];
+function mod(a, m) { a %= m; return a < 0n ? a + m : a; }
+function inv(a, m) { var r0 = m, r1 = mod(a, m), t0 = 0n, t1 = 1n; while (r1) { var q = r0 / r1, r = r0 - q * r1; r0 = r1; r1 = r; var t = t0 - q * t1; t0 = t1; t1 = t; } return mod(t0, m); }
+function dbl(p) { if (!p[2]) return p; var X = p[0], Y = p[1], Z = p[2], d = mod(Z * Z, P), g = mod(Y * Y, P), b = mod(X * g, P), a = mod(3n * (X - d) * (X + d), P), x = mod(a * a - 8n * b, P); return [x, mod(a * (4n * b - x) - 8n * g * g, P), mod((Y + Z) * (Y + Z) - g - d, P)]; }
+function add(p, q) {
+  if (!p[2]) return q; if (!q[2]) return p;
+  var a = mod(p[2] * p[2], P), b = mod(q[2] * q[2], P), u = mod(p[0] * b, P), v = mod(q[0] * a, P), s = mod(p[1] * q[2] * b, P), t = mod(q[1] * p[2] * a, P);
+  if (u === v) return s === t ? dbl(p) : [0n, 1n, 0n];
+  var h = mod(v - u, P), r = mod(t - s, P), h2 = mod(h * h, P), h3 = mod(h * h2, P), w = mod(u * h2, P), x = mod(r * r - h3 - 2n * w, P);
+  return [x, mod(r * (w - x) - s * h3, P), mod(h * p[2] * q[2], P)];
+}
+function mul(k, pt) { var r = [0n, 1n, 0n], a = [pt[0], pt[1], 1n]; for (; k; k >>= 1n) { if (k & 1n) r = add(r, a); a = dbl(a); } var z = inv(r[2], P), z2 = mod(z * z, P); return [mod(r[0] * z2, P), mod(r[1] * z2 * z, P)]; }
+function onCurve(p) { return p[0] < P && p[1] < P && mod(p[1] * p[1] - p[0] * p[0] * p[0] + 3n * p[0], P) === 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604bn; }
+function toBytes(n, len) { var o = []; for (var i = 0; i < len; i++) { o.unshift(Number(n & 255n)); n >>= 8n; } return o; }
+function toNum(b) { return b.reduce(function (a, x) { return a << 8n | BigInt(x); }, 0n); }
+function unsign(b) { return Array.prototype.map.call(b, function (x) { return x & 255; }); }
+function sign8(b) { return b.map(function (x) { return x > 127 ? x - 256 : x; }); }
+function utf8(s) { return unsign(Utilities.newBlob(s).getBytes()); }
+function b64u(b) { return Utilities.base64EncodeWebSafe(sign8(b)).replace(/=+$/, ''); }
+function unb64u(s) { return unsign(Utilities.base64DecodeWebSafe(s + '==='.slice((s.length + 3) % 4))); }
+function hmac(key, data) { return unsign(Utilities.computeHmacSha256Signature(sign8(data), sign8(key))); }
+function sha(b) { return unsign(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, sign8(b))); }
+function random32() { return sha(utf8(Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid())); }
+function newKey() { var d = mod(toNum(random32()), Q - 1n) + 1n; return { d: d, pub: point(mul(d, G)) }; }
+function point(p) { return [4].concat(toBytes(p[0], 32), toBytes(p[1], 32)); }
+
+function pushKeys() {
+  var d = props().getProperty('pushD'); if (d) return { d: BigInt('0x' + d), pub: unb64u(props().getProperty('pushPub')) };
+  var k = newKey(); props().setProperties({ pushD: k.d.toString(16), pushPub: b64u(k.pub) }); return k;
+}
+function ecdsa(d, msg) {
+  var e = toNum(sha(msg)), k, r, s;
+  do { k = mod(toNum(hmac(toBytes(d, 32), msg.concat(random32()))), Q - 1n) + 1n; r = mod(mul(k, G)[0], Q); s = mod(inv(k, Q) * (e + r * d), Q); } while (!r || !s);
+  return toBytes(r, 32).concat(toBytes(s, 32));
+}
+function vapid(origin) { // Apple asks for the same signed pass to be reused, not made anew each time
+  var id = 'jwt ' + origin, old = JSON.parse(props().getProperty(id) || 'null'), t = Math.floor(Date.now() / 1000);
+  if (old && old.exp - t > 3600) return old.h;
+  var k = pushKeys(), exp = t + 12 * 3600, body = b64u(utf8('{"typ":"JWT","alg":"ES256"}')) + '.' + b64u(utf8(JSON.stringify({ aud: origin, exp: exp, sub: props().getProperty('site') || 'https://script.google.com/' })));
+  var h = 'vapid t=' + body + '.' + b64u(ecdsa(k.d, utf8(body))) + ', k=' + b64u(k.pub); props().setProperty(id, JSON.stringify({ exp: exp, h: h })); return h;
+}
+
+/* AES-128-GCM */
+var SBOX = (function () { var s = [], p = 1, q = 1; do { p = p ^ (p << 1) ^ (p & 128 ? 0x11b : 0); p &= 255; q ^= q << 1; q ^= q << 2; q ^= q << 4; q &= 255; if (q & 128) q ^= 9; var x = q ^ (q << 1 | q >> 7) ^ (q << 2 | q >> 6) ^ (q << 3 | q >> 5) ^ (q << 4 | q >> 4); s[p] = (x ^ 99) & 255; } while (p !== 1); s[0] = 99; return s; })();
+function expand(key) { var w = key.slice(), r = 1; for (var i = 16; i < 176; i += 4) { var t = w.slice(i - 4, i); if (i % 16 === 0) { t = [SBOX[t[1]] ^ r, SBOX[t[2]], SBOX[t[3]], SBOX[t[0]]]; r = (r << 1) ^ (r & 128 ? 0x11b : 0); } for (var j = 0; j < 4; j++) w.push(w[i - 16 + j] ^ t[j]); } return w; }
+function aes(w, b) {
+  var s = b.map(function (x, i) { return x ^ w[i]; }), x2 = function (a) { return ((a << 1) ^ (a & 128 ? 0x11b : 0)) & 255; };
+  for (var r = 1; r <= 10; r++) {
+    var t = []; for (var i = 0; i < 16; i++) t[i] = SBOX[s[(i + 4 * (i % 4)) % 16]];
+    if (r < 10) for (var c = 0; c < 16; c += 4) { var a = t.slice(c, c + 4), all = a[0] ^ a[1] ^ a[2] ^ a[3]; for (var j = 0; j < 4; j++) t[c + j] = a[j] ^ all ^ x2(a[j] ^ a[(j + 1) % 4]); }
+    s = t.map(function (x, i) { return x ^ w[r * 16 + i]; });
+  }
+  return s;
+}
+function gcm(key, iv, data) {
+  var w = expand(key), H = toNum(aes(w, toBytes(0n, 16))), ctr = function (n) { return aes(w, iv.concat(toBytes(BigInt(n), 4))); }, out = [];
+  for (var i = 0; i < data.length; i += 16) { var k = ctr(2 + i / 16); data.slice(i, i + 16).forEach(function (x, j) { out.push(x ^ k[j]); }); }
+  var y = 0n, step = function (b) { while (b.length < 16) b.push(0); var x = y ^ toNum(b), v = H, z = 0n; for (var i = 127n; i >= 0n; i--) { if (x >> i & 1n) z ^= v; v = v & 1n ? v >> 1n ^ (0xe1n << 120n) : v >> 1n; } y = z; };
+  for (i = 0; i < out.length; i += 16) step(out.slice(i, i + 16));
+  step(toBytes(BigInt(out.length * 8), 16)); return out.concat(toBytes(y ^ toNum(ctr(1)), 16));
+}
+function sealed(sub, text) {
+  var ua = unb64u(sub.keys.p256dh), pt = [toNum(ua.slice(1, 33)), toNum(ua.slice(33))]; if (ua[0] !== 4 || ua.length !== 65 || !onCurve(pt)) throw new Error('bad key');
+  var me = newKey(), secret = toBytes(mul(me.d, pt)[0], 32), salt = random32().slice(0, 16);
+  var ikm = hmac(hmac(unb64u(sub.keys.auth), secret), utf8('WebPush: info\0').concat(ua, me.pub, [1])), prk = hmac(salt, ikm);
+  var key = hmac(prk, utf8('Content-Encoding: aes128gcm\0').concat([1])).slice(0, 16), iv = hmac(prk, utf8('Content-Encoding: nonce\0').concat([1])).slice(0, 12);
+  return salt.concat([0, 0, 16, 0, 65], me.pub, gcm(key, iv, utf8(text).concat([2])));
+}
+
+function subs(v) { if (v) props().setProperty('subs', JSON.stringify(v)); return JSON.parse(props().getProperty('subs') || '[]'); }
+function pushSave(b) {
+  var s = b.sub || {}; if (!/^https:\/\/([\w-]+\.)*(push\.apple\.com|googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com)\//.test(s.endpoint || '') || !s.keys) throw new Error('This browser gave an address for notifications that is not known.');
+  return locked(function () { subs(subs().filter(function (x) { return x.endpoint !== s.endpoint; }).concat([{ endpoint: s.endpoint, keys: { p256dh: s.keys.p256dh, auth: s.keys.auth } }]).slice(-4)); return { ok: true }; });
+}
+function pushDrop(b) { return locked(function () { subs(subs().filter(function (x) { return x.endpoint !== b.endpoint; })); return { ok: true }; }); }
+function post(sub, note, plain) {
+  var o = { method: 'post', muteHttpExceptions: true, headers: { Authorization: vapid(sub.endpoint.match(/^https:\/\/[^\/]+/)[0]), TTL: '86400', Urgency: 'high' } };
+  if (!plain) { o.headers['Content-Encoding'] = 'aes128gcm'; o.contentType = 'application/octet-stream'; o.payload = sign8(sealed(sub, JSON.stringify(note))); }
+  var r = UrlFetchApp.fetch(sub.endpoint, o); return { code: r.getResponseCode(), text: String(r.getContentText()).slice(0, 200) };
+}
+/* Sends one note to every phone that asked. If the sealed form is refused, it sends an empty one and the phone asks this script for the text. */
+function notify(note) {
+  var gone = [], ok = 0, why = ''; props().setProperty('note', JSON.stringify(Object.assign({ t: Date.now() }, note)));
+  subs().forEach(function (s) {
+    var r; try { r = post(s, note); } catch (e) { r = { code: 0, text: String(e.message || e) }; }
+    if (r.code !== 404 && r.code !== 410 && (r.code < 200 || r.code > 299)) { why = r.code + ' ' + r.text; try { r = post(s, note, true); } catch (e) { r = { code: 0, text: String(e.message || e) }; } }
+    if (r.code === 404 || r.code === 410) gone.push(s.endpoint); else if (r.code >= 200 && r.code < 300) ok++; else why = r.code + ' ' + r.text;
+  });
+  if (gone.length) locked(function () { subs(subs().filter(function (s) { return gone.indexOf(s.endpoint) < 0; })); });
+  if (why) console.warn('Notification problem: ' + why);
+  return { ok: ok, why: why };
+}
+function pushTest() { var r = notify({ id: '', title: 'Notifications are on', body: 'Reelmark will tell you here when something on your lists is out.' }); if (!r.ok) throw new Error('The test was not delivered. ' + (r.why || 'Turn notifications off and on again.')); return { ok: true, why: r.why }; }
+
+/* ---------- the clock: runs every 5 minutes, and waits inside the run so a note goes out on the minute ---------- */
+var FIVE = 3e5;
+function tick() {
+  var now = Date.now(), next = +(props().getProperty('nextOut') || 0), sweepAt = +(props().getProperty('nextSweep') || 0);
+  if (next && next - now < FIVE) {
+    if (next > now && mayWait(next - now)) Utilities.sleep(next - now + 1000);
+    if (Date.now() >= next) tellNew();
+    return; // the slower check waits for a quieter run
+  }
+  if (now >= sweepAt) backgroundCheck();
+}
+// Google allows 90 minutes of background running a day; waiting may use at most 45 of them.
+function mayWait(ms) { var d = localDay(Date.now()), w = JSON.parse(props().getProperty('waited') || '{}'); if (w.d !== d) w = { d: d, ms: 0 }; if (w.ms + ms > 45 * 6e4) return false; w.ms += ms; props().setProperty('waited', JSON.stringify(w)); return true; }
+// Counts from the last time you were told, so something that came out moments ago is not skipped when the app saves.
+function setNext(s) { var n = nextOut(s, +(props().getProperty('toldUntil') || Date.now())); props().setProperty('nextOut', n === Infinity ? '0' : String(n)); }
+function tellNew() {
+  var list = locked(function () { // choose and record under the lock, so two runs never tell you twice
+    var s = readLibrary(); if (!s) return [];
+    var now = Date.now(), since = Math.max(+(props().getProperty('since') || now), now - DAY), told = JSON.parse(props().getProperty('told') || '[]');
+    var l = newlyOut(s, since, now).map(function (n) { n.keys = n.keys.filter(function (k) { return told.indexOf(k) < 0; }); return n; }).filter(function (n) { return n.keys.length; });
+    told = told.concat.apply(told, l.map(function (n) { return n.keys; })).slice(-450); props().setProperties({ told: JSON.stringify(told), toldUntil: String(now) }); setNext(s); return l;
+  });
+  if (list.length > 6) { var rest = list.slice(5); list = list.slice(0, 5).concat([{ id: '', title: rest.length + ' more titles are out', body: rest.map(function (n) { return n.title; }).join(', ').slice(0, 300) }]); }
+  list.forEach(function (n) { notify({ id: n.id, title: n.title, body: n.body }); });
+}
+function backgroundCheck() {
+  props().setProperty('nextSweep', String(Date.now() + 6 * 36e5)); // set first, so a crash cannot make it run again and again
+  var s = readLibrary(); if (!s) return;
+  var stop = Date.now() + 200e3, g = sweep(s, Date.now(), { tmdb: !!props().getProperty('tmdb'), country: props().getProperty('country') || 'US', more: function () { return Date.now() < stop; } }), r = g.next();
+  while (!r.done) r = g.next(ask(r.value));
+  if (!r.value.done) props().setProperty('nextSweep', String(Date.now() + 36e5)); // a big library carries on in an hour
+  var added = locked(function () { var now = readLibrary(), a = applySweep(now, r.value, Date.now()); writeLibrary(now); setNext(now); return a.map(function (i) { return { id: i.id, title: titleOf(i, i.kind === 'anime' ? now.settings.titleLang : 'en'), from: titleOf(now.items[i.from], 'en') }; }); });
+  if (added.length > 3) notify({ id: '', title: added.length + ' sequels added to Plan to watch', body: added.map(function (a) { return a.title; }).join(', ').slice(0, 300) });
+  else added.forEach(function (a) { notify({ id: a.id, title: 'Added to Plan to watch', body: a.title + ', the sequel to ' + a.from }); });
+}
+var lastAsk = {};
+function ask(q) {
+  var gap = { TVmaze: 600, Jikan: 1100, TMDB: 100, Wikidata: 1000 }[q.svc], url, o = { muteHttpExceptions: true, headers: {} };
+  if (q.svc === 'TVmaze') url = 'https://api.tvmaze.com' + q.path;
+  if (q.svc === 'Jikan') url = 'https://api.jikan.moe/v4' + q.path;
+  if (q.svc === 'Wikidata') { url = 'https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q.q); o.headers.Accept = 'application/sparql-results+json'; }
+  if (q.svc === 'TMDB') { var k = props().getProperty('tmdb') || '', p = Object.assign({}, q.q); if (k.length > 40) o.headers.Authorization = 'Bearer ' + k; else p.api_key = k; url = 'https://api.themoviedb.org/3' + q.path + '?' + Object.keys(p).map(function (x) { return x + '=' + encodeURIComponent(p[x]); }).join('&'); }
+  for (var n = 0; n < 2; n++) {
+    var wait = (lastAsk[q.svc] || 0) + gap - Date.now(); if (wait > 0) Utilities.sleep(wait); lastAsk[q.svc] = Date.now();
+    try { var r = UrlFetchApp.fetch(url, o), c = r.getResponseCode(); if (c === 404) return null; if (c === 200) return JSON.parse(r.getContentText()); if (c !== 429 && c < 500) return undefined; } catch (e) { }
+    Utilities.sleep(3000);
+  }
+  return undefined;
+}

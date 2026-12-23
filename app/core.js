@@ -5,8 +5,8 @@ const STATUS = { watching: 'Watching', plan: 'Plan to watch', done: 'Completed',
 const KINDS = { tv: 'TV', anime: 'Anime', movie: 'Movies' };
 
 function newState() {
-  return { v: 1, items: {}, lists: {}, friends: {}, skipped: {}, deleted: {}, malSnap: {},
-    settings: { name: '', titleLang: 'en', shareRatings: true, shareWatched: true, privateProfile: false, autoPaste: true, updated: 0 } };
+  return { v: 1, items: {}, lists: {}, friends: {}, skipped: {}, deleted: {}, malSnap: {}, sequels: { checked: {}, added: {} }, sweptAt: 0,
+    settings: { name: '', titleLang: 'en', shareRatings: true, shareWatched: true, privateProfile: false, autoPaste: true, dailyEmail: true, updated: 0 } };
 }
 const isMovie = it => it.kind === 'movie';
 const epKey = e => e.s + 'x' + e.n;
@@ -134,6 +134,8 @@ function listItems(state, l) {
     : (l.items || []).map(id => state.items[id] || (l.refs && l.refs[id])).filter(Boolean);
 }
 
+// Facts from the title services, as opposed to what you did with a title.
+const CATALOGUE = ['title', 'year', 'premiered', 'genres', 'network', 'country', 'runtime', 'img', 'summary', 'siteRating', 'ended', 'eps', 'cast', 'directors', 'fetched'];
 /* ---------- combining copies from two devices: the newest change to each title wins ---------- */
 function mergeStates(a, b) {
   const out = newState(), dead = Object.assign({}, a.deleted);
@@ -141,7 +143,11 @@ function mergeStates(a, b) {
   for (const part of ['items', 'lists', 'friends']) {
     for (const src of [a[part] || {}, b[part] || {}]) for (const id in src) {
       const cur = out[part][id];
-      if (!cur || (src[id].updated || 0) > (cur.updated || 0)) out[part][id] = src[id];
+      let win = !cur || (src[id].updated || 0) > (cur.updated || 0) ? src[id] : cur;
+      const lose = win === cur ? src[id] : cur;
+      // Your marks come from the copy you changed last; episode dates and other facts from the copy that was refreshed last.
+      if (lose && part === 'items' && (lose.fetched || 0) > (win.fetched || 0)) { win = Object.assign({}, win); CATALOGUE.forEach(k => { if (lose[k] !== undefined) win[k] = lose[k]; }); }
+      out[part][id] = win;
     }
     for (const id in out[part]) if (dead[id] >= (out[part][id].updated || 0)) delete out[part][id];
   }
@@ -150,6 +156,8 @@ function mergeStates(a, b) {
   const newer = ((b.settings || {}).updated || 0) > ((a.settings || {}).updated || 0) ? b : a;
   out.settings = Object.assign(out.settings, newer.settings);
   out.malSnap = Object.assign({}, a.malSnap, b.malSnap);
+  out.sweptAt = Math.max(a.sweptAt || 0, b.sweptAt || 0);
+  for (const k of ['checked', 'added']) for (const src of [a.sequels, b.sequels]) for (const id in (src && src[k]) || {}) out.sequels[k][id] = Math.max(out.sequels[k][id] || 0, src[k][id]);
   return out;
 }
 
@@ -334,4 +342,4 @@ function applyScrobble(state, q, ts) {
   return e ? mark(it, [epKey(e)], ts, ts) : null;
 }
 
-if (typeof module !== 'undefined') module.exports = { newState, nextEp, upcomingEp, progress, mark, unmark, startRewatch, events, stats, mergeStates, schedule, makeICS, makeListCSV, makeHistoryCSV, makeRSS, shareProfile, compareWith, rankRecs, malPlan, malApply, readScrobble, findItem, applyScrobble, matchesRules, listItems, sortItems, plainTitle, epKey, epTime, isMovie, activeRewatch, titleOf, localDay, touch, seedsOf, isCaughtUp, streaks, DAY };
+if (typeof module !== 'undefined') module.exports = { CATALOGUE, epLabel, schedule, progress, newState, nextEp, upcomingEp, progress, mark, unmark, startRewatch, events, stats, mergeStates, schedule, makeICS, makeListCSV, makeHistoryCSV, makeRSS, shareProfile, compareWith, rankRecs, malPlan, malApply, readScrobble, findItem, applyScrobble, matchesRules, listItems, sortItems, plainTitle, epKey, epTime, isMovie, activeRewatch, titleOf, localDay, touch, seedsOf, isCaughtUp, streaks, DAY };

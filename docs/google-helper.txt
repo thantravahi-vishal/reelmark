@@ -28,6 +28,7 @@ function firstOpen() {
     ScriptApp.getProjectTriggers().forEach(function (x) { ScriptApp.deleteTrigger(x); });
     ScriptApp.newTrigger('dailyEmail').timeBased().everyDays(1).atHour(8).create();
     ScriptApp.newTrigger('monthlyBackup').timeBased().onMonthDay(1).atHour(6).create();
+    ScriptApp.newTrigger('tick').timeBased().everyMinutes(5).create(); props().setProperties({ since: String(Date.now()), toldUntil: String(Date.now()) }); pushKeys();
     return page('Your helper is ready', '<p>Copy this private link and paste it in Reelmark, under You, Setup, Google helper. It is shown only this once.</p><textarea rows="5" style="width:100%;font:15px monospace" readonly>' + xml(ScriptApp.getService().getUrl() + '?k=' + t) + '</textarea>');
   });
 }
@@ -58,7 +59,7 @@ function doPost(e) {
     }
     var b = JSON.parse(text); if (!allowed(b.k)) return json({ error: 'This helper link is no longer valid.' });
     var f = { ping: function () { return { ok: true }; }, pull: function () { return locked(function () { return { rev: rev(), state: readLibrary() }; }); }, push: push, clearInbox: function (b) { return locked(function () { inbox(inbox().filter(function (x) { return b.ts.indexOf(x.ts) < 0; })); return { ok: true }; }); },
-      backup: function () { monthlyBackup(); return { ok: true }; }, malLogin: malLogin, malList: malList, malUpdate: malUpdate }[b.do];
+      backup: function () { monthlyBackup(); return { ok: true }; }, note: function () { return JSON.parse(props().getProperty('note') || '{}'); }, pushSave: pushSave, pushDrop: pushDrop, pushTest: pushTest, malLogin: malLogin, malList: malList, malUpdate: malUpdate }[b.do];
     return json(f ? f(b) : { error: 'Unknown request.' });
   } catch (x) { return json({ error: String(x.message || x) }); }
 }
@@ -66,21 +67,22 @@ function push(b) {
   return locked(function () {
     if (b.rev !== rev()) return { conflict: true, rev: rev(), state: readLibrary() };
     if (!b.state || b.state.v !== 1 || !b.state.items) throw new Error('That library could not be read.');
-    return { rev: writeLibrary(b.state), inbox: inbox() };
+    var c = b.cfg || {}; ['tmdb', 'country', 'site'].forEach(function (k) { if (typeof c[k] === 'string' && c[k] !== (props().getProperty(k) || '')) props().setProperty(k, c[k]); });
+    var r = writeLibrary(b.state); setNext(b.state); return { rev: r, inbox: inbox(), pushKey: b64u(pushKeys().pub) };
   });
 }
 function scrobble(b) {
   var q = readScrobble(b); if (!q) return { ignored: true };
   return locked(function () {
     var s = readLibrary(), ts = Date.now();
-    if (s && applyScrobble(s, q, ts)) { writeLibrary(s); return { ok: true, marked: q.title }; }
+    if (s && applyScrobble(s, q, ts)) { writeLibrary(s); setNext(s); return { ok: true, marked: q.title }; }
     q.ts = ts; inbox(inbox().concat([q])); return { ok: true, waiting: q.title }; // the app looks it up next time it opens
   });
 }
 
 function me() { return Session.getEffectiveUser().getEmail(); }
 function dailyEmail() {
-  var s = readLibrary(); if (!s) return;
+  var s = readLibrary(); if (!s || s.settings.dailyEmail === false) return;
   var a = new Date(); a.setHours(0, 0, 0, 0); var list = schedule(s, +a, +a + DAY, ['watching', 'plan', 'done']); if (!list.length) return;
   MailApp.sendEmail({ to: me(), subject: 'Airing today: ' + titleOf(list[0].it, s.settings.titleLang) + (list.length > 1 ? ' and ' + (list.length - 1) + ' more' : ''), htmlBody: '<div style="font:16px/1.6 sans-serif">' + list.map(function (x) {
     return '<p><b>' + xml(titleOf(x.it, s.settings.titleLang)) + '</b> ' + (x.ep ? xml(epLabel(x.ep) + (x.ep.name ? ': ' + x.ep.name : '')) : 'is released') + '<br>' + (x.allDay ? '' : Utilities.formatDate(new Date(x.t), Session.getScriptTimeZone(), 'h:mm a')) + (x.it.network ? ' ' + xml(x.it.network) : '') + '</p>'; }).join('') + '</div>' });
@@ -131,6 +133,152 @@ function malUpdate(b) {
   return { ok: true };
 }
 
+/* ---------- iPhone notifications (Web Push: RFC 8291 and 8292). Apps Script has no built-in for this, so the maths is here. ---------- */
+var P = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffn, Q = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+var G = [0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296n, 0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5n];
+function mod(a, m) { a %= m; return a < 0n ? a + m : a; }
+function inv(a, m) { var r0 = m, r1 = mod(a, m), t0 = 0n, t1 = 1n; while (r1) { var q = r0 / r1, r = r0 - q * r1; r0 = r1; r1 = r; var t = t0 - q * t1; t0 = t1; t1 = t; } return mod(t0, m); }
+function dbl(p) { if (!p[2]) return p; var X = p[0], Y = p[1], Z = p[2], d = mod(Z * Z, P), g = mod(Y * Y, P), b = mod(X * g, P), a = mod(3n * (X - d) * (X + d), P), x = mod(a * a - 8n * b, P); return [x, mod(a * (4n * b - x) - 8n * g * g, P), mod((Y + Z) * (Y + Z) - g - d, P)]; }
+function add(p, q) {
+  if (!p[2]) return q; if (!q[2]) return p;
+  var a = mod(p[2] * p[2], P), b = mod(q[2] * q[2], P), u = mod(p[0] * b, P), v = mod(q[0] * a, P), s = mod(p[1] * q[2] * b, P), t = mod(q[1] * p[2] * a, P);
+  if (u === v) return s === t ? dbl(p) : [0n, 1n, 0n];
+  var h = mod(v - u, P), r = mod(t - s, P), h2 = mod(h * h, P), h3 = mod(h * h2, P), w = mod(u * h2, P), x = mod(r * r - h3 - 2n * w, P);
+  return [x, mod(r * (w - x) - s * h3, P), mod(h * p[2] * q[2], P)];
+}
+function mul(k, pt) { var r = [0n, 1n, 0n], a = [pt[0], pt[1], 1n]; for (; k; k >>= 1n) { if (k & 1n) r = add(r, a); a = dbl(a); } var z = inv(r[2], P), z2 = mod(z * z, P); return [mod(r[0] * z2, P), mod(r[1] * z2 * z, P)]; }
+function onCurve(p) { return p[0] < P && p[1] < P && mod(p[1] * p[1] - p[0] * p[0] * p[0] + 3n * p[0], P) === 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604bn; }
+function toBytes(n, len) { var o = []; for (var i = 0; i < len; i++) { o.unshift(Number(n & 255n)); n >>= 8n; } return o; }
+function toNum(b) { return b.reduce(function (a, x) { return a << 8n | BigInt(x); }, 0n); }
+function unsign(b) { return Array.prototype.map.call(b, function (x) { return x & 255; }); }
+function sign8(b) { return b.map(function (x) { return x > 127 ? x - 256 : x; }); }
+function utf8(s) { return unsign(Utilities.newBlob(s).getBytes()); }
+function b64u(b) { return Utilities.base64EncodeWebSafe(sign8(b)).replace(/=+$/, ''); }
+function unb64u(s) { return unsign(Utilities.base64DecodeWebSafe(s + '==='.slice((s.length + 3) % 4))); }
+function hmac(key, data) { return unsign(Utilities.computeHmacSha256Signature(sign8(data), sign8(key))); }
+function sha(b) { return unsign(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, sign8(b))); }
+function random32() { return sha(utf8(Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid())); }
+function newKey() { var d = mod(toNum(random32()), Q - 1n) + 1n; return { d: d, pub: point(mul(d, G)) }; }
+function point(p) { return [4].concat(toBytes(p[0], 32), toBytes(p[1], 32)); }
+
+function pushKeys() {
+  var d = props().getProperty('pushD'); if (d) return { d: BigInt('0x' + d), pub: unb64u(props().getProperty('pushPub')) };
+  var k = newKey(); props().setProperties({ pushD: k.d.toString(16), pushPub: b64u(k.pub) }); return k;
+}
+function ecdsa(d, msg) {
+  var e = toNum(sha(msg)), k, r, s;
+  do { k = mod(toNum(hmac(toBytes(d, 32), msg.concat(random32()))), Q - 1n) + 1n; r = mod(mul(k, G)[0], Q); s = mod(inv(k, Q) * (e + r * d), Q); } while (!r || !s);
+  return toBytes(r, 32).concat(toBytes(s, 32));
+}
+function vapid(origin) { // Apple asks for the same signed pass to be reused, not made anew each time
+  var id = 'jwt ' + origin, old = JSON.parse(props().getProperty(id) || 'null'), t = Math.floor(Date.now() / 1000);
+  if (old && old.exp - t > 3600) return old.h;
+  var k = pushKeys(), exp = t + 12 * 3600, body = b64u(utf8('{"typ":"JWT","alg":"ES256"}')) + '.' + b64u(utf8(JSON.stringify({ aud: origin, exp: exp, sub: props().getProperty('site') || 'https://script.google.com/' })));
+  var h = 'vapid t=' + body + '.' + b64u(ecdsa(k.d, utf8(body))) + ', k=' + b64u(k.pub); props().setProperty(id, JSON.stringify({ exp: exp, h: h })); return h;
+}
+
+/* AES-128-GCM */
+var SBOX = (function () { var s = [], p = 1, q = 1; do { p = p ^ (p << 1) ^ (p & 128 ? 0x11b : 0); p &= 255; q ^= q << 1; q ^= q << 2; q ^= q << 4; q &= 255; if (q & 128) q ^= 9; var x = q ^ (q << 1 | q >> 7) ^ (q << 2 | q >> 6) ^ (q << 3 | q >> 5) ^ (q << 4 | q >> 4); s[p] = (x ^ 99) & 255; } while (p !== 1); s[0] = 99; return s; })();
+function expand(key) { var w = key.slice(), r = 1; for (var i = 16; i < 176; i += 4) { var t = w.slice(i - 4, i); if (i % 16 === 0) { t = [SBOX[t[1]] ^ r, SBOX[t[2]], SBOX[t[3]], SBOX[t[0]]]; r = (r << 1) ^ (r & 128 ? 0x11b : 0); } for (var j = 0; j < 4; j++) w.push(w[i - 16 + j] ^ t[j]); } return w; }
+function aes(w, b) {
+  var s = b.map(function (x, i) { return x ^ w[i]; }), x2 = function (a) { return ((a << 1) ^ (a & 128 ? 0x11b : 0)) & 255; };
+  for (var r = 1; r <= 10; r++) {
+    var t = []; for (var i = 0; i < 16; i++) t[i] = SBOX[s[(i + 4 * (i % 4)) % 16]];
+    if (r < 10) for (var c = 0; c < 16; c += 4) { var a = t.slice(c, c + 4), all = a[0] ^ a[1] ^ a[2] ^ a[3]; for (var j = 0; j < 4; j++) t[c + j] = a[j] ^ all ^ x2(a[j] ^ a[(j + 1) % 4]); }
+    s = t.map(function (x, i) { return x ^ w[r * 16 + i]; });
+  }
+  return s;
+}
+function gcm(key, iv, data) {
+  var w = expand(key), H = toNum(aes(w, toBytes(0n, 16))), ctr = function (n) { return aes(w, iv.concat(toBytes(BigInt(n), 4))); }, out = [];
+  for (var i = 0; i < data.length; i += 16) { var k = ctr(2 + i / 16); data.slice(i, i + 16).forEach(function (x, j) { out.push(x ^ k[j]); }); }
+  var y = 0n, step = function (b) { while (b.length < 16) b.push(0); var x = y ^ toNum(b), v = H, z = 0n; for (var i = 127n; i >= 0n; i--) { if (x >> i & 1n) z ^= v; v = v & 1n ? v >> 1n ^ (0xe1n << 120n) : v >> 1n; } y = z; };
+  for (i = 0; i < out.length; i += 16) step(out.slice(i, i + 16));
+  step(toBytes(BigInt(out.length * 8), 16)); return out.concat(toBytes(y ^ toNum(ctr(1)), 16));
+}
+function sealed(sub, text) {
+  var ua = unb64u(sub.keys.p256dh), pt = [toNum(ua.slice(1, 33)), toNum(ua.slice(33))]; if (ua[0] !== 4 || ua.length !== 65 || !onCurve(pt)) throw new Error('bad key');
+  var me = newKey(), secret = toBytes(mul(me.d, pt)[0], 32), salt = random32().slice(0, 16);
+  var ikm = hmac(hmac(unb64u(sub.keys.auth), secret), utf8('WebPush: info\0').concat(ua, me.pub, [1])), prk = hmac(salt, ikm);
+  var key = hmac(prk, utf8('Content-Encoding: aes128gcm\0').concat([1])).slice(0, 16), iv = hmac(prk, utf8('Content-Encoding: nonce\0').concat([1])).slice(0, 12);
+  return salt.concat([0, 0, 16, 0, 65], me.pub, gcm(key, iv, utf8(text).concat([2])));
+}
+
+function subs(v) { if (v) props().setProperty('subs', JSON.stringify(v)); return JSON.parse(props().getProperty('subs') || '[]'); }
+function pushSave(b) {
+  var s = b.sub || {}; if (!/^https:\/\/([\w-]+\.)*(push\.apple\.com|googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com)\//.test(s.endpoint || '') || !s.keys) throw new Error('This browser gave an address for notifications that is not known.');
+  return locked(function () { subs(subs().filter(function (x) { return x.endpoint !== s.endpoint; }).concat([{ endpoint: s.endpoint, keys: { p256dh: s.keys.p256dh, auth: s.keys.auth } }]).slice(-4)); return { ok: true }; });
+}
+function pushDrop(b) { return locked(function () { subs(subs().filter(function (x) { return x.endpoint !== b.endpoint; })); return { ok: true }; }); }
+function post(sub, note, plain) {
+  var o = { method: 'post', muteHttpExceptions: true, headers: { Authorization: vapid(sub.endpoint.match(/^https:\/\/[^\/]+/)[0]), TTL: '86400', Urgency: 'high' } };
+  if (!plain) { o.headers['Content-Encoding'] = 'aes128gcm'; o.contentType = 'application/octet-stream'; o.payload = sign8(sealed(sub, JSON.stringify(note))); }
+  var r = UrlFetchApp.fetch(sub.endpoint, o); return { code: r.getResponseCode(), text: String(r.getContentText()).slice(0, 200) };
+}
+/* Sends one note to every phone that asked. If the sealed form is refused, it sends an empty one and the phone asks this script for the text. */
+function notify(note) {
+  var gone = [], ok = 0, why = ''; props().setProperty('note', JSON.stringify(Object.assign({ t: Date.now() }, note)));
+  subs().forEach(function (s) {
+    var r; try { r = post(s, note); } catch (e) { r = { code: 0, text: String(e.message || e) }; }
+    if (r.code !== 404 && r.code !== 410 && (r.code < 200 || r.code > 299)) { why = r.code + ' ' + r.text; try { r = post(s, note, true); } catch (e) { r = { code: 0, text: String(e.message || e) }; } }
+    if (r.code === 404 || r.code === 410) gone.push(s.endpoint); else if (r.code >= 200 && r.code < 300) ok++; else why = r.code + ' ' + r.text;
+  });
+  if (gone.length) locked(function () { subs(subs().filter(function (s) { return gone.indexOf(s.endpoint) < 0; })); });
+  if (why) console.warn('Notification problem: ' + why);
+  return { ok: ok, why: why };
+}
+function pushTest() { var r = notify({ id: '', title: 'Notifications are on', body: 'Reelmark will tell you here when something on your lists is out.' }); if (!r.ok) throw new Error('The test was not delivered. ' + (r.why || 'Turn notifications off and on again.')); return { ok: true, why: r.why }; }
+
+/* ---------- the clock: runs every 5 minutes, and waits inside the run so a note goes out on the minute ---------- */
+var FIVE = 3e5;
+function tick() {
+  var now = Date.now(), next = +(props().getProperty('nextOut') || 0), sweepAt = +(props().getProperty('nextSweep') || 0);
+  if (next && next - now < FIVE) {
+    if (next > now && mayWait(next - now)) Utilities.sleep(next - now + 1000);
+    if (Date.now() >= next) tellNew();
+    return; // the slower check waits for a quieter run
+  }
+  if (now >= sweepAt) backgroundCheck();
+}
+// Google allows 90 minutes of background running a day; waiting may use at most 45 of them.
+function mayWait(ms) { var d = localDay(Date.now()), w = JSON.parse(props().getProperty('waited') || '{}'); if (w.d !== d) w = { d: d, ms: 0 }; if (w.ms + ms > 45 * 6e4) return false; w.ms += ms; props().setProperty('waited', JSON.stringify(w)); return true; }
+// Counts from the last time you were told, so something that came out moments ago is not skipped when the app saves.
+function setNext(s) { var n = nextOut(s, +(props().getProperty('toldUntil') || Date.now())); props().setProperty('nextOut', n === Infinity ? '0' : String(n)); }
+function tellNew() {
+  var list = locked(function () { // choose and record under the lock, so two runs never tell you twice
+    var s = readLibrary(); if (!s) return [];
+    var now = Date.now(), since = Math.max(+(props().getProperty('since') || now), now - DAY), told = JSON.parse(props().getProperty('told') || '[]');
+    var l = newlyOut(s, since, now).map(function (n) { n.keys = n.keys.filter(function (k) { return told.indexOf(k) < 0; }); return n; }).filter(function (n) { return n.keys.length; });
+    told = told.concat.apply(told, l.map(function (n) { return n.keys; })).slice(-450); props().setProperties({ told: JSON.stringify(told), toldUntil: String(now) }); setNext(s); return l;
+  });
+  if (list.length > 6) { var rest = list.slice(5); list = list.slice(0, 5).concat([{ id: '', title: rest.length + ' more titles are out', body: rest.map(function (n) { return n.title; }).join(', ').slice(0, 300) }]); }
+  list.forEach(function (n) { notify({ id: n.id, title: n.title, body: n.body }); });
+}
+function backgroundCheck() {
+  props().setProperty('nextSweep', String(Date.now() + 6 * 36e5)); // set first, so a crash cannot make it run again and again
+  var s = readLibrary(); if (!s) return;
+  var stop = Date.now() + 200e3, g = sweep(s, Date.now(), { tmdb: !!props().getProperty('tmdb'), country: props().getProperty('country') || 'US', more: function () { return Date.now() < stop; } }), r = g.next();
+  while (!r.done) r = g.next(ask(r.value));
+  if (!r.value.done) props().setProperty('nextSweep', String(Date.now() + 36e5)); // a big library carries on in an hour
+  var added = locked(function () { var now = readLibrary(), a = applySweep(now, r.value, Date.now()); writeLibrary(now); setNext(now); return a.map(function (i) { return { id: i.id, title: titleOf(i, i.kind === 'anime' ? now.settings.titleLang : 'en'), from: titleOf(now.items[i.from], 'en') }; }); });
+  if (added.length > 3) notify({ id: '', title: added.length + ' sequels added to Plan to watch', body: added.map(function (a) { return a.title; }).join(', ').slice(0, 300) });
+  else added.forEach(function (a) { notify({ id: a.id, title: 'Added to Plan to watch', body: a.title + ', the sequel to ' + a.from }); });
+}
+var lastAsk = {};
+function ask(q) {
+  var gap = { TVmaze: 600, Jikan: 1100, TMDB: 100, Wikidata: 1000 }[q.svc], url, o = { muteHttpExceptions: true, headers: {} };
+  if (q.svc === 'TVmaze') url = 'https://api.tvmaze.com' + q.path;
+  if (q.svc === 'Jikan') url = 'https://api.jikan.moe/v4' + q.path;
+  if (q.svc === 'Wikidata') { url = 'https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q.q); o.headers.Accept = 'application/sparql-results+json'; }
+  if (q.svc === 'TMDB') { var k = props().getProperty('tmdb') || '', p = Object.assign({}, q.q); if (k.length > 40) o.headers.Authorization = 'Bearer ' + k; else p.api_key = k; url = 'https://api.themoviedb.org/3' + q.path + '?' + Object.keys(p).map(function (x) { return x + '=' + encodeURIComponent(p[x]); }).join('&'); }
+  for (var n = 0; n < 2; n++) {
+    var wait = (lastAsk[q.svc] || 0) + gap - Date.now(); if (wait > 0) Utilities.sleep(wait); lastAsk[q.svc] = Date.now();
+    try { var r = UrlFetchApp.fetch(url, o), c = r.getResponseCode(); if (c === 404) return null; if (c === 200) return JSON.parse(r.getContentText()); if (c !== 429 && c < 500) return undefined; } catch (e) { }
+    Utilities.sleep(3000);
+  }
+  return undefined;
+}
+
 /* ---------- shared with the app ---------- */
 /* Reelmark core: pure logic with no screen or network code.
    The app loads it in the browser; build.sh also puts it at the top of the Google helper. */
@@ -139,8 +287,8 @@ const STATUS = { watching: 'Watching', plan: 'Plan to watch', done: 'Completed',
 const KINDS = { tv: 'TV', anime: 'Anime', movie: 'Movies' };
 
 function newState() {
-  return { v: 1, items: {}, lists: {}, friends: {}, skipped: {}, deleted: {}, malSnap: {},
-    settings: { name: '', titleLang: 'en', shareRatings: true, shareWatched: true, privateProfile: false, autoPaste: true, updated: 0 } };
+  return { v: 1, items: {}, lists: {}, friends: {}, skipped: {}, deleted: {}, malSnap: {}, sequels: { checked: {}, added: {} }, sweptAt: 0,
+    settings: { name: '', titleLang: 'en', shareRatings: true, shareWatched: true, privateProfile: false, autoPaste: true, dailyEmail: true, updated: 0 } };
 }
 const isMovie = it => it.kind === 'movie';
 const epKey = e => e.s + 'x' + e.n;
@@ -268,6 +416,8 @@ function listItems(state, l) {
     : (l.items || []).map(id => state.items[id] || (l.refs && l.refs[id])).filter(Boolean);
 }
 
+// Facts from the title services, as opposed to what you did with a title.
+const CATALOGUE = ['title', 'year', 'premiered', 'genres', 'network', 'country', 'runtime', 'img', 'summary', 'siteRating', 'ended', 'eps', 'cast', 'directors', 'fetched'];
 /* ---------- combining copies from two devices: the newest change to each title wins ---------- */
 function mergeStates(a, b) {
   const out = newState(), dead = Object.assign({}, a.deleted);
@@ -275,7 +425,11 @@ function mergeStates(a, b) {
   for (const part of ['items', 'lists', 'friends']) {
     for (const src of [a[part] || {}, b[part] || {}]) for (const id in src) {
       const cur = out[part][id];
-      if (!cur || (src[id].updated || 0) > (cur.updated || 0)) out[part][id] = src[id];
+      let win = !cur || (src[id].updated || 0) > (cur.updated || 0) ? src[id] : cur;
+      const lose = win === cur ? src[id] : cur;
+      // Your marks come from the copy you changed last; episode dates and other facts from the copy that was refreshed last.
+      if (lose && part === 'items' && (lose.fetched || 0) > (win.fetched || 0)) { win = Object.assign({}, win); CATALOGUE.forEach(k => { if (lose[k] !== undefined) win[k] = lose[k]; }); }
+      out[part][id] = win;
     }
     for (const id in out[part]) if (dead[id] >= (out[part][id].updated || 0)) delete out[part][id];
   }
@@ -284,6 +438,8 @@ function mergeStates(a, b) {
   const newer = ((b.settings || {}).updated || 0) > ((a.settings || {}).updated || 0) ? b : a;
   out.settings = Object.assign(out.settings, newer.settings);
   out.malSnap = Object.assign({}, a.malSnap, b.malSnap);
+  out.sweptAt = Math.max(a.sweptAt || 0, b.sweptAt || 0);
+  for (const k of ['checked', 'added']) for (const src of [a.sequels, b.sequels]) for (const id in (src && src[k]) || {}) out.sequels[k][id] = Math.max(out.sequels[k][id] || 0, src[k][id]);
   return out;
 }
 
@@ -467,4 +623,182 @@ function applyScrobble(state, q, ts) {
   const e = q.e == null ? nextEp(it, ts) : (it.eps || []).find(x => x.s === q.s && x.n === q.e);
   return e ? mark(it, [epKey(e)], ts, ts) : null;
 }
+
+/* The background check: refreshes dates and finds sequels. The app and the Google helper both run it.
+   sweep() only says which address to read next (yield) and gets the answer back, so it works with either one's network code.
+   An answer is the parsed reply, null when the service says "not found", and undefined when the request failed. */
+const FOLLOWED = ['watching', 'plan', 'done'];
+
+/* ---------- turning service replies into titles ---------- */
+const plainText = s => String(s || '').replace(/<[^>]*>/g, ' ').replace(/&(amp|lt|gt|quot|#39|apos|nbsp);/g, (m, k) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", apos: "'", nbsp: ' ' }[k])).replace(/\s+/g, ' ').trim();
+const TMDB_GENRES = { 28: 'Action', 12: 'Adventure', 16: 'Animation', 35: 'Comedy', 80: 'Crime', 99: 'Documentary', 18: 'Drama', 10751: 'Family', 14: 'Fantasy', 36: 'History', 27: 'Horror', 10402: 'Music', 9648: 'Mystery', 10749: 'Romance', 878: 'Science-Fiction', 10770: 'TV Movie', 53: 'Thriller', 10752: 'War', 37: 'Western', 10759: 'Action', 10762: 'Children', 10763: 'News', 10764: 'Reality', 10765: 'Science-Fiction', 10766: 'Soap', 10767: 'Talk', 10768: 'War' };
+const TMDB_IMG = 'https://image.tmdb.org/t/p/w342';
+function showToItem(s) {
+  const net = s.network || s.webChannel || {}, anime = (s.genres || []).includes('Anime') || (s.type === 'Animation' && s.language === 'Japanese'), em = s._embedded || {};
+  const it = { id: 'tv' + s.id, kind: anime ? 'anime' : 'tv', title: s.name, year: s.premiered ? +s.premiered.slice(0, 4) : 0, premiered: s.premiered || '', genres: (s.genres || []).filter(g => g !== 'Anime'),
+    network: net.name || '', country: (net.country && net.country.name) || (anime ? 'Japan' : ''), runtime: s.averageRuntime || s.runtime || 0, img: s.image && s.image.medium ? String(s.image.medium).replace(/^http:/, 'https:') : '', summary: plainText(s.summary), siteRating: (s.rating && s.rating.average) || 0,
+    ended: s.status === 'Ended', pop: s.weight || 0, ids: { tvmaze: s.id, imdb: (s.externals && s.externals.imdb) || '', tvdb: (s.externals && s.externals.thetvdb) || 0 } };
+  if (em.episodes) { it.eps = em.episodes.filter(e => e.number).map(e => ({ s: e.season, n: e.number, name: e.name || '', at: e.airstamp || e.airdate || '', rt: e.runtime || 0 })); it.fetched = Date.now(); }
+  if (em.cast) it.cast = em.cast.slice(0, 8).map(c => c.person.name);
+  return it;
+}
+// The cinema date in your country when TMDB has one, otherwise the first date anywhere.
+function movieDate(m, country) {
+  const r = m.release_dates && (m.release_dates.results || []).find(x => x.iso_3166_1 === country);
+  const d = r && r.release_dates.filter(x => x.type === 2 || x.type === 3).map(x => String(x.release_date).slice(0, 10)).sort()[0];
+  return d || m.release_date || '';
+}
+function movieToItem(m, country) {
+  const at = movieDate(m, country), it = { id: 'mv' + m.id, kind: 'movie', title: m.title, year: at ? +at.slice(0, 4) : 0, premiered: at, genres: m.genres ? m.genres.map(g => TMDB_GENRES[g.id] || g.name) : (m.genre_ids || []).map(g => TMDB_GENRES[g]).filter(Boolean),
+    runtime: m.runtime || 0, img: m.poster_path ? TMDB_IMG + m.poster_path : '', summary: m.overview || '', siteRating: Math.round((m.vote_average || 0) * 10) / 10, ended: true, ids: { tmdb: m.id, imdb: m.imdb_id || '' }, eps: [] };
+  if (m.credits) {
+    it.directors = (m.credits.crew || []).filter(x => x.job === 'Director').map(x => x.name); it.cast = (m.credits.cast || []).slice(0, 8).map(x => x.name);
+    it.country = (m.production_countries || [])[0] ? m.production_countries[0].name : ''; it.network = ''; it.fetched = Date.now();
+    if (m.original_language === 'ja' && it.genres.includes('Animation')) it.titles = { ja: m.original_title };
+  }
+  return it;
+}
+// "Name Season 2" and "Name 2nd Season" both mean season 2 of "Name".
+function seasonOf(t) {
+  t = String(t || ''); const m = t.match(/^(.*?)[\s:,-]+(?:season\s+(\d+)|(\d+)(?:st|nd|rd|th)\s+season)\b.*$/i);
+  return m ? { base: m[1].trim(), season: +(m[2] || m[3]) } : { base: t.trim(), season: 1 };
+}
+function pickAnime(list, it) {
+  const want = plainTitle(it.title), a = (list || []).find(x => [x.title, x.title_english, ...(x.title_synonyms || [])].some(t => plainTitle(t) === want));
+  return a ? { titles: { en: a.title_english || it.title, romaji: a.title, ja: a.title_japanese || '' }, mal: a.mal_id } : null;
+}
+
+const TV_PATH = id => '/shows/' + id + '?embed%5B%5D=episodes&embed%5B%5D=cast';
+const MOVIE_ASK = id => ({ svc: 'TMDB', path: '/movie/' + id, q: { append_to_response: 'credits,release_dates' } });
+
+/* ---------- the check itself ----------
+   opt: { tmdb: true when there is a key, country, more: () => false once time is up } */
+function* sweep(state, now, opt) {
+  const res = { fresh: [], add: [], names: {}, checked: {}, updates: 0 }, items = Object.values(state.items).filter(i => i.list && i.list !== 'dropped');
+  const seq = state.sequels || {}, log = seq.checked || {}, had = seq.added || {}, more = opt.more || (() => true);
+  const known = new Set([...Object.keys(state.items), ...Object.keys(state.deleted || {}), ...Object.keys(state.skipped || {}), ...Object.keys(had)]);
+  const released = x => (isMovie(x) ? epTime({ at: x.premiered }) : epTime((x.eps || [])[0] || { at: x.premiered })) <= now;
+  // A follow-up that is already out is added only when you have started what came before it.
+  const offer = (x, from) => { if (known.has(x.id) || (released(x) && from.list === 'plan')) return; known.add(x.id); res.add.push(Object.assign(x, { list: 'plan', from: from.id })); };
+
+  // 1. TV and anime whose TVmaze page changed since they were last read
+  const tv = items.filter(i => !isMovie(i)), oldest = Math.min(now, ...tv.map(i => i.fetched || 0)), age = now - oldest;
+  if (tv.length) {
+    const u = yield { svc: 'TVmaze', path: '/updates/shows?since=' + (age < 0.9 * DAY ? 'day' : age < 6.5 * DAY ? 'week' : 'month') };
+    const due = tv.filter(i => !i.fetched || i.fetched < now - 28 * DAY || (u && u[i.id.slice(2)] * 1000 > i.fetched)).sort((a, b) => (a.list === 'watching' ? 0 : 1) - (b.list === 'watching' ? 0 : 1) || (a.fetched || 0) - (b.fetched || 0));
+    for (const i of due) { if (!more()) return res; const s = yield { svc: 'TVmaze', path: TV_PATH(i.id.slice(2)) }; if (s) res.fresh.push(showToItem(s)); }
+    if (u) { const read = new Set(res.fresh.map(f => f.id)); tv.forEach(i => { if (!read.has(i.id) && !due.includes(i)) res.fresh.push({ id: i.id, fetched: now }); }); } // unchanged, so what we have is current
+  }
+  // 2. Movies that are not out yet, or have only just come out
+  const movieNow = {};
+  if (opt.tmdb) for (const i of items.filter(i => isMovie(i) && (i.fetched || 0) < now - DAY && (!i.premiered || epTime({ at: i.premiered }) > now - 14 * DAY))) {
+    if (!more()) return res; const m = yield MOVIE_ASK(i.id.slice(2)); if (m) { movieNow[i.id] = m; res.fresh.push(movieToItem(m, opt.country)); }
+  }
+  // 3. Sequels, longest-waiting titles first
+  const queue = items.filter(i => FOLLOWED.includes(i.list) && (log[i.id] || 0) < now - 2 * DAY).sort((a, b) => (log[a.id] || 0) - (log[b.id] || 0)), sets = {};
+  const shows = queue.filter(i => i.kind === 'tv' && /^tt\d+$/.test((i.ids || {}).imdb || '')).slice(0, 150);
+  if (shows.length) { // one question to Wikidata covers every TV show: what is it followed by?
+    const r = yield { svc: 'Wikidata', q: 'SELECT ?a ?b WHERE { VALUES ?a { ' + shows.map(i => '"' + i.ids.imdb + '"').join(' ') + ' } ?x wdt:P345 ?a; wdt:P156 ?y. ?y wdt:P345 ?b. }' };
+    const rows = r && r.results ? r.results.bindings : [];
+    for (const i of shows) {
+      let ok = !!r;
+      for (const b of rows.filter(x => x.a.value === i.ids.imdb && /^tt\d+$/.test(x.b.value)).slice(0, 3)) {
+        if (!more()) return res;
+        if (Object.values(state.items).some(x => x.ids && x.ids.imdb === b.b.value)) continue;
+        const s = yield { svc: 'TVmaze', path: '/lookup/shows?imdb=' + b.b.value }; if (s === undefined) ok = false; if (!s || known.has('tv' + s.id)) continue;
+        const full = yield { svc: 'TVmaze', path: TV_PATH(s.id) }; if (full) offer(showToItem(full), i); else ok = false;
+      }
+      if (ok) res.checked[i.id] = now;
+    }
+  }
+  for (const i of queue) {
+    if (!more()) return res;
+    if (isMovie(i)) {
+      if (!opt.tmdb) continue;
+      const m = movieNow[i.id] || (yield MOVIE_ASK(i.id.slice(2))); if (!m) continue;
+      if (!movieNow[i.id]) res.fresh.push(movieToItem(m, opt.country));
+      const set = m.belongs_to_collection && m.belongs_to_collection.id; if (!set) { res.checked[i.id] = now; continue; }
+      const c = sets[set] = sets[set] || (yield { svc: 'TMDB', path: '/collection/' + set }); if (!c) continue;
+      const mine = m.release_date || '9999', parts = (c.parts || []).filter(p => p.id !== m.id && (!p.media_type || p.media_type === 'movie') && (p.release_date || '9999') > mine).sort((a, b) => ((a.release_date || '9999') < (b.release_date || '9999') ? -1 : 1));
+      const out = p => p.release_date && epTime({ at: p.release_date }) <= now;
+      let ok = true;
+      for (const p of parts.filter((p, n) => !out(p) || n === 0)) { // the next one, plus anything still to come
+        if (known.has('mv' + p.id)) continue; const d = yield MOVIE_ASK(p.id); if (d) offer(movieToItem(d, opt.country), i); else ok = false;
+      }
+      if (ok) res.checked[i.id] = now;
+    } else if (i.kind === 'anime') {
+      const r = yield* animeSequels(i, state, opt, known, offer, more); if (r.name) res.names[i.id] = r.name; if (r.ok) res.checked[i.id] = now;
+    }
+  }
+  res.done = true; return res;
+}
+/* MyAnimeList gives each season its own entry and links them in order. TVmaze keeps seasons together, so a "sequel" is
+   either another season of the same show, which arrives by itself with new episodes, or a separate title to add. */
+function* animeSequels(it, state, opt, known, offer, more) {
+  let mal = Object.assign({}, it.mal), name = null, last = Math.max(0, ...Object.keys(mal).filter(k => mal[k]).map(Number)), id = mal[last];
+  if (!id) {
+    const f = yield { svc: 'Jikan', path: '/anime?limit=5&q=' + encodeURIComponent(it.title) }; if (f === undefined) return { ok: false };
+    const p = pickAnime(f && f.data, it); if (!p) return { ok: true };
+    id = p.mal; mal = { 1: id }; last = 1; name = { titles: p.titles, mal };
+  }
+  const seen = new Set();
+  for (let hop = 0; hop < 5 && id && !seen.has(id); hop++) {
+    seen.add(id); if (!more()) return { ok: false, name };
+    const r = yield { svc: 'Jikan', path: '/anime/' + id + '/relations' }; if (r === undefined) return { ok: false, name };
+    const next = [].concat(...((r && r.data) || []).filter(x => x.relation === 'Sequel').map(x => x.entry)).find(e => e.type === 'anime'); if (!next) break;
+    id = next.mal_id;
+    const d = yield { svc: 'Jikan', path: '/anime/' + id }; if (d === undefined) return { ok: false, name }; const a = d && d.data; if (!a) break;
+    const names = [a.title_english, a.title, ...(a.title_synonyms || [])].filter(Boolean), z = names.map(seasonOf).find(x => x.season > 1), bases = names.map(n => plainTitle(seasonOf(n).base));
+    if (a.type === 'Movie') {
+      if (!opt.tmdb) continue;
+      const f = yield { svc: 'TMDB', path: '/search/movie', q: { query: a.title_english || a.title } }; if (f === undefined) return { ok: false, name };
+      const m = ((f && f.results) || []).find(x => bases.includes(plainTitle(x.title)) || (a.title_japanese && x.original_title === a.title_japanese));
+      if (m && !known.has('mv' + m.id)) { const full = yield MOVIE_ASK(m.id); if (full) offer(movieToItem(full, opt.country), it); else return { ok: false, name }; }
+      continue;
+    }
+    if (!['TV', 'ONA', 'OVA', 'TV Special'].includes(a.type)) continue;
+    const own = [it.title, ...Object.values(it.titles || {})].map(plainTitle).filter(Boolean);
+    if (bases.some(b => own.includes(b))) { if (a.type === 'TV' && z && z.season > last && !mal[z.season]) { last = z.season; mal[last] = id; name = Object.assign(name || {}, { mal }); } continue; }
+    const f = yield { svc: 'TVmaze', path: '/search/shows?q=' + encodeURIComponent(seasonOf(a.title_english || a.title).base) }; if (f === undefined) return { ok: false, name };
+    const s = (f || []).map(x => x.show).find(x => bases.includes(plainTitle(x.name))); // no exact match: listed on MyAnimeList but not on TVmaze yet, so look again later
+    if (s && !known.has('tv' + s.id)) { const full = yield { svc: 'TVmaze', path: TV_PATH(s.id) }; if (full) offer(showToItem(full), it); else return { ok: false, name }; }
+  }
+  return { ok: true, name };
+}
+
+/* Newer facts about a title never count as a change by you, so they cannot overwrite something you marked on another device. */
+function applyFresh(old, f, now) {
+  const before = new Set((old.eps || []).map(epKey)), first = !old.fetched;
+  CATALOGUE.forEach(k => { if (f[k] !== undefined) old[k] = f[k]; });
+  if (f.ids) old.ids = Object.assign({}, f.ids, Object.fromEntries(Object.entries(old.ids || {}).filter(e => e[1])));
+  // A finished show with a new season on the way goes back to Watching.
+  if (f.eps && !first && old.list === 'done' && !isMovie(old) && f.eps.some(e => !before.has(epKey(e)) && epTime(e) > now - 30 * DAY)) { old.list = 'watching'; old.updated = (old.updated || 0) + 1; }
+  return old;
+}
+function applySweep(state, res, now) {
+  const added = []; state.sequels = state.sequels || { checked: {}, added: {} };
+  res.fresh.forEach(f => { const i = state.items[f.id]; if (i && (f.fetched || 0) >= (i.fetched || 0)) applyFresh(i, f, now); });
+  for (const id in res.names) { const i = state.items[id], n = res.names[id]; if (!i) continue; if (!i.titles && n.titles) i.titles = n.titles; i.mal = Object.assign({}, n.mal, i.mal); i.updated = (i.updated || 0) + 1; }
+  Object.assign(state.sequels.checked, res.checked);
+  res.add.forEach(x => {
+    const from = state.items[x.from];
+    if (state.items[x.id] || (state.deleted || {})[x.id] || (state.skipped || {})[x.id] || state.sequels.added[x.id] || !from || !FOLLOWED.includes(from.list)) return;
+    state.items[x.id] = Object.assign(x, { seen: {}, added: now, updated: now }); state.sequels.added[x.id] = now; added.push(state.items[x.id]);
+  });
+  if (res.done) state.sweptAt = now;
+  return added;
+}
+
+/* ---------- what to tell you about ---------- */
+// Everything that came out after `from` and no later than `to`, one message per title. Dates without a time count from 9 in the morning.
+const outAt = x => x.allDay ? x.t - 3 * 36e5 : x.t;
+function newlyOut(state, from, to) {
+  const by = {}, lang = state.settings.titleLang;
+  schedule(state, from - DAY, to + DAY, FOLLOWED).forEach(x => { const t = outAt(x), k = x.ep ? epKey(x.ep) : 'm'; if (t > from && t <= to && !((x.it.added || 0) > t) && !(k in (x.it.seen || {}))) (by[x.it.id] = by[x.it.id] || []).push({ ...x, k: x.it.id + ':' + k }); });
+  return Object.values(by).map(l => {
+    const it = l[0].it, a = l[0].ep, z = l[l.length - 1].ep, name = titleOf(it, it.kind === 'anime' ? lang : 'en');
+    return { id: it.id, keys: l.map(x => x.k), title: name, body: !a ? 'The movie is out today' : l.length > 1 ? l.length + ' new episodes are out: ' + epLabel(a) + ' to ' + epLabel(z) : (a.n === 1 ? 'Season ' + a.s + ' has started: ' : 'New episode: ') + epLabel(a) + (a.name && !/^episode \d+$/i.test(a.name) ? ', ' + a.name : '') };
+  });
+}
+const nextOut = (state, from) => { const x = schedule(state, from - DAY, Date.now() + 60 * DAY, FOLLOWED).map(outAt).filter(t => t > from); return x.reduce((a, t) => Math.min(a, t), Infinity); };
 

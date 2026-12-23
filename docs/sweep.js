@@ -1,0 +1,179 @@
+/* The background check: refreshes dates and finds sequels. The app and the Google helper both run it.
+   sweep() only says which address to read next (yield) and gets the answer back, so it works with either one's network code.
+   An answer is the parsed reply, null when the service says "not found", and undefined when the request failed. */
+const FOLLOWED = ['watching', 'plan', 'done'];
+
+/* ---------- turning service replies into titles ---------- */
+const plainText = s => String(s || '').replace(/<[^>]*>/g, ' ').replace(/&(amp|lt|gt|quot|#39|apos|nbsp);/g, (m, k) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", apos: "'", nbsp: ' ' }[k])).replace(/\s+/g, ' ').trim();
+const TMDB_GENRES = { 28: 'Action', 12: 'Adventure', 16: 'Animation', 35: 'Comedy', 80: 'Crime', 99: 'Documentary', 18: 'Drama', 10751: 'Family', 14: 'Fantasy', 36: 'History', 27: 'Horror', 10402: 'Music', 9648: 'Mystery', 10749: 'Romance', 878: 'Science-Fiction', 10770: 'TV Movie', 53: 'Thriller', 10752: 'War', 37: 'Western', 10759: 'Action', 10762: 'Children', 10763: 'News', 10764: 'Reality', 10765: 'Science-Fiction', 10766: 'Soap', 10767: 'Talk', 10768: 'War' };
+const TMDB_IMG = 'https://image.tmdb.org/t/p/w342';
+function showToItem(s) {
+  const net = s.network || s.webChannel || {}, anime = (s.genres || []).includes('Anime') || (s.type === 'Animation' && s.language === 'Japanese'), em = s._embedded || {};
+  const it = { id: 'tv' + s.id, kind: anime ? 'anime' : 'tv', title: s.name, year: s.premiered ? +s.premiered.slice(0, 4) : 0, premiered: s.premiered || '', genres: (s.genres || []).filter(g => g !== 'Anime'),
+    network: net.name || '', country: (net.country && net.country.name) || (anime ? 'Japan' : ''), runtime: s.averageRuntime || s.runtime || 0, img: s.image && s.image.medium ? String(s.image.medium).replace(/^http:/, 'https:') : '', summary: plainText(s.summary), siteRating: (s.rating && s.rating.average) || 0,
+    ended: s.status === 'Ended', pop: s.weight || 0, ids: { tvmaze: s.id, imdb: (s.externals && s.externals.imdb) || '', tvdb: (s.externals && s.externals.thetvdb) || 0 } };
+  if (em.episodes) { it.eps = em.episodes.filter(e => e.number).map(e => ({ s: e.season, n: e.number, name: e.name || '', at: e.airstamp || e.airdate || '', rt: e.runtime || 0 })); it.fetched = Date.now(); }
+  if (em.cast) it.cast = em.cast.slice(0, 8).map(c => c.person.name);
+  return it;
+}
+// The cinema date in your country when TMDB has one, otherwise the first date anywhere.
+function movieDate(m, country) {
+  const r = m.release_dates && (m.release_dates.results || []).find(x => x.iso_3166_1 === country);
+  const d = r && r.release_dates.filter(x => x.type === 2 || x.type === 3).map(x => String(x.release_date).slice(0, 10)).sort()[0];
+  return d || m.release_date || '';
+}
+function movieToItem(m, country) {
+  const at = movieDate(m, country), it = { id: 'mv' + m.id, kind: 'movie', title: m.title, year: at ? +at.slice(0, 4) : 0, premiered: at, genres: m.genres ? m.genres.map(g => TMDB_GENRES[g.id] || g.name) : (m.genre_ids || []).map(g => TMDB_GENRES[g]).filter(Boolean),
+    runtime: m.runtime || 0, img: m.poster_path ? TMDB_IMG + m.poster_path : '', summary: m.overview || '', siteRating: Math.round((m.vote_average || 0) * 10) / 10, ended: true, ids: { tmdb: m.id, imdb: m.imdb_id || '' }, eps: [] };
+  if (m.credits) {
+    it.directors = (m.credits.crew || []).filter(x => x.job === 'Director').map(x => x.name); it.cast = (m.credits.cast || []).slice(0, 8).map(x => x.name);
+    it.country = (m.production_countries || [])[0] ? m.production_countries[0].name : ''; it.network = ''; it.fetched = Date.now();
+    if (m.original_language === 'ja' && it.genres.includes('Animation')) it.titles = { ja: m.original_title };
+  }
+  return it;
+}
+// "Name Season 2" and "Name 2nd Season" both mean season 2 of "Name".
+function seasonOf(t) {
+  t = String(t || ''); const m = t.match(/^(.*?)[\s:,-]+(?:season\s+(\d+)|(\d+)(?:st|nd|rd|th)\s+season)\b.*$/i);
+  return m ? { base: m[1].trim(), season: +(m[2] || m[3]) } : { base: t.trim(), season: 1 };
+}
+function pickAnime(list, it) {
+  const want = plainTitle(it.title), a = (list || []).find(x => [x.title, x.title_english, ...(x.title_synonyms || [])].some(t => plainTitle(t) === want));
+  return a ? { titles: { en: a.title_english || it.title, romaji: a.title, ja: a.title_japanese || '' }, mal: a.mal_id } : null;
+}
+
+const TV_PATH = id => '/shows/' + id + '?embed%5B%5D=episodes&embed%5B%5D=cast';
+const MOVIE_ASK = id => ({ svc: 'TMDB', path: '/movie/' + id, q: { append_to_response: 'credits,release_dates' } });
+
+/* ---------- the check itself ----------
+   opt: { tmdb: true when there is a key, country, more: () => false once time is up } */
+function* sweep(state, now, opt) {
+  const res = { fresh: [], add: [], names: {}, checked: {}, updates: 0 }, items = Object.values(state.items).filter(i => i.list && i.list !== 'dropped');
+  const seq = state.sequels || {}, log = seq.checked || {}, had = seq.added || {}, more = opt.more || (() => true);
+  const known = new Set([...Object.keys(state.items), ...Object.keys(state.deleted || {}), ...Object.keys(state.skipped || {}), ...Object.keys(had)]);
+  const released = x => (isMovie(x) ? epTime({ at: x.premiered }) : epTime((x.eps || [])[0] || { at: x.premiered })) <= now;
+  // A follow-up that is already out is added only when you have started what came before it.
+  const offer = (x, from) => { if (known.has(x.id) || (released(x) && from.list === 'plan')) return; known.add(x.id); res.add.push(Object.assign(x, { list: 'plan', from: from.id })); };
+
+  // 1. TV and anime whose TVmaze page changed since they were last read
+  const tv = items.filter(i => !isMovie(i)), oldest = Math.min(now, ...tv.map(i => i.fetched || 0)), age = now - oldest;
+  if (tv.length) {
+    const u = yield { svc: 'TVmaze', path: '/updates/shows?since=' + (age < 0.9 * DAY ? 'day' : age < 6.5 * DAY ? 'week' : 'month') };
+    const due = tv.filter(i => !i.fetched || i.fetched < now - 28 * DAY || (u && u[i.id.slice(2)] * 1000 > i.fetched)).sort((a, b) => (a.list === 'watching' ? 0 : 1) - (b.list === 'watching' ? 0 : 1) || (a.fetched || 0) - (b.fetched || 0));
+    for (const i of due) { if (!more()) return res; const s = yield { svc: 'TVmaze', path: TV_PATH(i.id.slice(2)) }; if (s) res.fresh.push(showToItem(s)); }
+    if (u) { const read = new Set(res.fresh.map(f => f.id)); tv.forEach(i => { if (!read.has(i.id) && !due.includes(i)) res.fresh.push({ id: i.id, fetched: now }); }); } // unchanged, so what we have is current
+  }
+  // 2. Movies that are not out yet, or have only just come out
+  const movieNow = {};
+  if (opt.tmdb) for (const i of items.filter(i => isMovie(i) && (i.fetched || 0) < now - DAY && (!i.premiered || epTime({ at: i.premiered }) > now - 14 * DAY))) {
+    if (!more()) return res; const m = yield MOVIE_ASK(i.id.slice(2)); if (m) { movieNow[i.id] = m; res.fresh.push(movieToItem(m, opt.country)); }
+  }
+  // 3. Sequels, longest-waiting titles first
+  const queue = items.filter(i => FOLLOWED.includes(i.list) && (log[i.id] || 0) < now - 2 * DAY).sort((a, b) => (log[a.id] || 0) - (log[b.id] || 0)), sets = {};
+  const shows = queue.filter(i => i.kind === 'tv' && /^tt\d+$/.test((i.ids || {}).imdb || '')).slice(0, 150);
+  if (shows.length) { // one question to Wikidata covers every TV show: what is it followed by?
+    const r = yield { svc: 'Wikidata', q: 'SELECT ?a ?b WHERE { VALUES ?a { ' + shows.map(i => '"' + i.ids.imdb + '"').join(' ') + ' } ?x wdt:P345 ?a; wdt:P156 ?y. ?y wdt:P345 ?b. }' };
+    const rows = r && r.results ? r.results.bindings : [];
+    for (const i of shows) {
+      let ok = !!r;
+      for (const b of rows.filter(x => x.a.value === i.ids.imdb && /^tt\d+$/.test(x.b.value)).slice(0, 3)) {
+        if (!more()) return res;
+        if (Object.values(state.items).some(x => x.ids && x.ids.imdb === b.b.value)) continue;
+        const s = yield { svc: 'TVmaze', path: '/lookup/shows?imdb=' + b.b.value }; if (s === undefined) ok = false; if (!s || known.has('tv' + s.id)) continue;
+        const full = yield { svc: 'TVmaze', path: TV_PATH(s.id) }; if (full) offer(showToItem(full), i); else ok = false;
+      }
+      if (ok) res.checked[i.id] = now;
+    }
+  }
+  for (const i of queue) {
+    if (!more()) return res;
+    if (isMovie(i)) {
+      if (!opt.tmdb) continue;
+      const m = movieNow[i.id] || (yield MOVIE_ASK(i.id.slice(2))); if (!m) continue;
+      if (!movieNow[i.id]) res.fresh.push(movieToItem(m, opt.country));
+      const set = m.belongs_to_collection && m.belongs_to_collection.id; if (!set) { res.checked[i.id] = now; continue; }
+      const c = sets[set] = sets[set] || (yield { svc: 'TMDB', path: '/collection/' + set }); if (!c) continue;
+      const mine = m.release_date || '9999', parts = (c.parts || []).filter(p => p.id !== m.id && (!p.media_type || p.media_type === 'movie') && (p.release_date || '9999') > mine).sort((a, b) => ((a.release_date || '9999') < (b.release_date || '9999') ? -1 : 1));
+      const out = p => p.release_date && epTime({ at: p.release_date }) <= now;
+      let ok = true;
+      for (const p of parts.filter((p, n) => !out(p) || n === 0)) { // the next one, plus anything still to come
+        if (known.has('mv' + p.id)) continue; const d = yield MOVIE_ASK(p.id); if (d) offer(movieToItem(d, opt.country), i); else ok = false;
+      }
+      if (ok) res.checked[i.id] = now;
+    } else if (i.kind === 'anime') {
+      const r = yield* animeSequels(i, state, opt, known, offer, more); if (r.name) res.names[i.id] = r.name; if (r.ok) res.checked[i.id] = now;
+    }
+  }
+  res.done = true; return res;
+}
+/* MyAnimeList gives each season its own entry and links them in order. TVmaze keeps seasons together, so a "sequel" is
+   either another season of the same show, which arrives by itself with new episodes, or a separate title to add. */
+function* animeSequels(it, state, opt, known, offer, more) {
+  let mal = Object.assign({}, it.mal), name = null, last = Math.max(0, ...Object.keys(mal).filter(k => mal[k]).map(Number)), id = mal[last];
+  if (!id) {
+    const f = yield { svc: 'Jikan', path: '/anime?limit=5&q=' + encodeURIComponent(it.title) }; if (f === undefined) return { ok: false };
+    const p = pickAnime(f && f.data, it); if (!p) return { ok: true };
+    id = p.mal; mal = { 1: id }; last = 1; name = { titles: p.titles, mal };
+  }
+  const seen = new Set();
+  for (let hop = 0; hop < 5 && id && !seen.has(id); hop++) {
+    seen.add(id); if (!more()) return { ok: false, name };
+    const r = yield { svc: 'Jikan', path: '/anime/' + id + '/relations' }; if (r === undefined) return { ok: false, name };
+    const next = [].concat(...((r && r.data) || []).filter(x => x.relation === 'Sequel').map(x => x.entry)).find(e => e.type === 'anime'); if (!next) break;
+    id = next.mal_id;
+    const d = yield { svc: 'Jikan', path: '/anime/' + id }; if (d === undefined) return { ok: false, name }; const a = d && d.data; if (!a) break;
+    const names = [a.title_english, a.title, ...(a.title_synonyms || [])].filter(Boolean), z = names.map(seasonOf).find(x => x.season > 1), bases = names.map(n => plainTitle(seasonOf(n).base));
+    if (a.type === 'Movie') {
+      if (!opt.tmdb) continue;
+      const f = yield { svc: 'TMDB', path: '/search/movie', q: { query: a.title_english || a.title } }; if (f === undefined) return { ok: false, name };
+      const m = ((f && f.results) || []).find(x => bases.includes(plainTitle(x.title)) || (a.title_japanese && x.original_title === a.title_japanese));
+      if (m && !known.has('mv' + m.id)) { const full = yield MOVIE_ASK(m.id); if (full) offer(movieToItem(full, opt.country), it); else return { ok: false, name }; }
+      continue;
+    }
+    if (!['TV', 'ONA', 'OVA', 'TV Special'].includes(a.type)) continue;
+    const own = [it.title, ...Object.values(it.titles || {})].map(plainTitle).filter(Boolean);
+    if (bases.some(b => own.includes(b))) { if (a.type === 'TV' && z && z.season > last && !mal[z.season]) { last = z.season; mal[last] = id; name = Object.assign(name || {}, { mal }); } continue; }
+    const f = yield { svc: 'TVmaze', path: '/search/shows?q=' + encodeURIComponent(seasonOf(a.title_english || a.title).base) }; if (f === undefined) return { ok: false, name };
+    const s = (f || []).map(x => x.show).find(x => bases.includes(plainTitle(x.name))); // no exact match: listed on MyAnimeList but not on TVmaze yet, so look again later
+    if (s && !known.has('tv' + s.id)) { const full = yield { svc: 'TVmaze', path: TV_PATH(s.id) }; if (full) offer(showToItem(full), it); else return { ok: false, name }; }
+  }
+  return { ok: true, name };
+}
+
+/* Newer facts about a title never count as a change by you, so they cannot overwrite something you marked on another device. */
+function applyFresh(old, f, now) {
+  const before = new Set((old.eps || []).map(epKey)), first = !old.fetched;
+  CATALOGUE.forEach(k => { if (f[k] !== undefined) old[k] = f[k]; });
+  if (f.ids) old.ids = Object.assign({}, f.ids, Object.fromEntries(Object.entries(old.ids || {}).filter(e => e[1])));
+  // A finished show with a new season on the way goes back to Watching.
+  if (f.eps && !first && old.list === 'done' && !isMovie(old) && f.eps.some(e => !before.has(epKey(e)) && epTime(e) > now - 30 * DAY)) { old.list = 'watching'; old.updated = (old.updated || 0) + 1; }
+  return old;
+}
+function applySweep(state, res, now) {
+  const added = []; state.sequels = state.sequels || { checked: {}, added: {} };
+  res.fresh.forEach(f => { const i = state.items[f.id]; if (i && (f.fetched || 0) >= (i.fetched || 0)) applyFresh(i, f, now); });
+  for (const id in res.names) { const i = state.items[id], n = res.names[id]; if (!i) continue; if (!i.titles && n.titles) i.titles = n.titles; i.mal = Object.assign({}, n.mal, i.mal); i.updated = (i.updated || 0) + 1; }
+  Object.assign(state.sequels.checked, res.checked);
+  res.add.forEach(x => {
+    const from = state.items[x.from];
+    if (state.items[x.id] || (state.deleted || {})[x.id] || (state.skipped || {})[x.id] || state.sequels.added[x.id] || !from || !FOLLOWED.includes(from.list)) return;
+    state.items[x.id] = Object.assign(x, { seen: {}, added: now, updated: now }); state.sequels.added[x.id] = now; added.push(state.items[x.id]);
+  });
+  if (res.done) state.sweptAt = now;
+  return added;
+}
+
+/* ---------- what to tell you about ---------- */
+// Everything that came out after `from` and no later than `to`, one message per title. Dates without a time count from 9 in the morning.
+const outAt = x => x.allDay ? x.t - 3 * 36e5 : x.t;
+function newlyOut(state, from, to) {
+  const by = {}, lang = state.settings.titleLang;
+  schedule(state, from - DAY, to + DAY, FOLLOWED).forEach(x => { const t = outAt(x), k = x.ep ? epKey(x.ep) : 'm'; if (t > from && t <= to && !((x.it.added || 0) > t) && !(k in (x.it.seen || {}))) (by[x.it.id] = by[x.it.id] || []).push({ ...x, k: x.it.id + ':' + k }); });
+  return Object.values(by).map(l => {
+    const it = l[0].it, a = l[0].ep, z = l[l.length - 1].ep, name = titleOf(it, it.kind === 'anime' ? lang : 'en');
+    return { id: it.id, keys: l.map(x => x.k), title: name, body: !a ? 'The movie is out today' : l.length > 1 ? l.length + ' new episodes are out: ' + epLabel(a) + ' to ' + epLabel(z) : (a.n === 1 ? 'Season ' + a.s + ' has started: ' : 'New episode: ') + epLabel(a) + (a.name && !/^episode \d+$/i.test(a.name) ? ', ' + a.name : '') };
+  });
+}
+const nextOut = (state, from) => { const x = schedule(state, from - DAY, Date.now() + 60 * DAY, FOLLOWED).map(outAt).filter(t => t > from); return x.reduce((a, t) => Math.min(a, t), Infinity); };
+
+if (typeof module !== 'undefined') module.exports = { sweep, applySweep, applyFresh, newlyOut, nextOut, showToItem, movieToItem, movieDate, seasonOf, pickAnime, plainText, TV_PATH, MOVIE_ASK, TMDB_GENRES };

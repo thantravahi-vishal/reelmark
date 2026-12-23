@@ -28,6 +28,7 @@ function firstOpen() {
     ScriptApp.getProjectTriggers().forEach(function (x) { ScriptApp.deleteTrigger(x); });
     ScriptApp.newTrigger('dailyEmail').timeBased().everyDays(1).atHour(8).create();
     ScriptApp.newTrigger('monthlyBackup').timeBased().onMonthDay(1).atHour(6).create();
+    ScriptApp.newTrigger('tick').timeBased().everyMinutes(5).create(); props().setProperties({ since: String(Date.now()), toldUntil: String(Date.now()) }); pushKeys();
     return page('Your helper is ready', '<p>Copy this private link and paste it in Reelmark, under You, Setup, Google helper. It is shown only this once.</p><textarea rows="5" style="width:100%;font:15px monospace" readonly>' + xml(ScriptApp.getService().getUrl() + '?k=' + t) + '</textarea>');
   });
 }
@@ -58,7 +59,7 @@ function doPost(e) {
     }
     var b = JSON.parse(text); if (!allowed(b.k)) return json({ error: 'This helper link is no longer valid.' });
     var f = { ping: function () { return { ok: true }; }, pull: function () { return locked(function () { return { rev: rev(), state: readLibrary() }; }); }, push: push, clearInbox: function (b) { return locked(function () { inbox(inbox().filter(function (x) { return b.ts.indexOf(x.ts) < 0; })); return { ok: true }; }); },
-      backup: function () { monthlyBackup(); return { ok: true }; }, malLogin: malLogin, malList: malList, malUpdate: malUpdate }[b.do];
+      backup: function () { monthlyBackup(); return { ok: true }; }, note: function () { return JSON.parse(props().getProperty('note') || '{}'); }, pushSave: pushSave, pushDrop: pushDrop, pushTest: pushTest, malLogin: malLogin, malList: malList, malUpdate: malUpdate }[b.do];
     return json(f ? f(b) : { error: 'Unknown request.' });
   } catch (x) { return json({ error: String(x.message || x) }); }
 }
@@ -66,21 +67,22 @@ function push(b) {
   return locked(function () {
     if (b.rev !== rev()) return { conflict: true, rev: rev(), state: readLibrary() };
     if (!b.state || b.state.v !== 1 || !b.state.items) throw new Error('That library could not be read.');
-    return { rev: writeLibrary(b.state), inbox: inbox() };
+    var c = b.cfg || {}; ['tmdb', 'country', 'site'].forEach(function (k) { if (typeof c[k] === 'string' && c[k] !== (props().getProperty(k) || '')) props().setProperty(k, c[k]); });
+    var r = writeLibrary(b.state); setNext(b.state); return { rev: r, inbox: inbox(), pushKey: b64u(pushKeys().pub) };
   });
 }
 function scrobble(b) {
   var q = readScrobble(b); if (!q) return { ignored: true };
   return locked(function () {
     var s = readLibrary(), ts = Date.now();
-    if (s && applyScrobble(s, q, ts)) { writeLibrary(s); return { ok: true, marked: q.title }; }
+    if (s && applyScrobble(s, q, ts)) { writeLibrary(s); setNext(s); return { ok: true, marked: q.title }; }
     q.ts = ts; inbox(inbox().concat([q])); return { ok: true, waiting: q.title }; // the app looks it up next time it opens
   });
 }
 
 function me() { return Session.getEffectiveUser().getEmail(); }
 function dailyEmail() {
-  var s = readLibrary(); if (!s) return;
+  var s = readLibrary(); if (!s || s.settings.dailyEmail === false) return;
   var a = new Date(); a.setHours(0, 0, 0, 0); var list = schedule(s, +a, +a + DAY, ['watching', 'plan', 'done']); if (!list.length) return;
   MailApp.sendEmail({ to: me(), subject: 'Airing today: ' + titleOf(list[0].it, s.settings.titleLang) + (list.length > 1 ? ' and ' + (list.length - 1) + ' more' : ''), htmlBody: '<div style="font:16px/1.6 sans-serif">' + list.map(function (x) {
     return '<p><b>' + xml(titleOf(x.it, s.settings.titleLang)) + '</b> ' + (x.ep ? xml(epLabel(x.ep) + (x.ep.name ? ': ' + x.ep.name : '')) : 'is released') + '<br>' + (x.allDay ? '' : Utilities.formatDate(new Date(x.t), Session.getScriptTimeZone(), 'h:mm a')) + (x.it.network ? ' ' + xml(x.it.network) : '') + '</p>'; }).join('') + '</div>' });

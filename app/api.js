@@ -1,8 +1,7 @@
 /* Where titles come from. TV and anime: TVmaze (no key). Movies, charts and recommendations: TMDB (free personal key).
    Extra anime names: Jikan. All calls go straight from the phone to these services. */
 const RealApi = (() => {
-  const TM = 'https://api.tvmaze.com', TD = 'https://api.themoviedb.org/3', JK = 'https://api.jikan.moe/v4', IMG = 'https://image.tmdb.org/t/p/w342';
-  const GENRES = { 28: 'Action', 12: 'Adventure', 16: 'Animation', 35: 'Comedy', 80: 'Crime', 99: 'Documentary', 18: 'Drama', 10751: 'Family', 14: 'Fantasy', 36: 'History', 27: 'Horror', 10402: 'Music', 9648: 'Mystery', 10749: 'Romance', 878: 'Science-Fiction', 10770: 'TV Movie', 53: 'Thriller', 10752: 'War', 37: 'Western', 10759: 'Action', 10762: 'Children', 10763: 'News', 10764: 'Reality', 10765: 'Science-Fiction', 10766: 'Soap', 10767: 'Talk', 10768: 'War' };
+  const TM = 'https://api.tvmaze.com', TD = 'https://api.themoviedb.org/3', JK = 'https://api.jikan.moe/v4', GENRES = TMDB_GENRES, fromShow = showToItem, fromMovie = m => movieToItem(m, local.country);
   const key = () => (typeof local !== 'undefined' && local.tmdb) || '';
   const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -39,30 +38,14 @@ const RealApi = (() => {
     if (!bearer) u.set('api_key', k);
     return getJSON('TMDB', 30, 1000, TD + p + '?' + u, bearer ? { headers: { Authorization: 'Bearer ' + k } } : undefined);
   }
-  const text = h => { const d = new DOMParser().parseFromString(h || '', 'text/html'); return d.body.textContent.trim(); };
-  const https = u => u ? String(u).replace(/^http:/, 'https:') : '';
-
-  function fromShow(s) {
-    const net = s.network || s.webChannel || {}, anime = (s.genres || []).includes('Anime') || (s.type === 'Animation' && s.language === 'Japanese');
-    return { id: 'tv' + s.id, kind: anime ? 'anime' : 'tv', title: s.name, year: s.premiered ? +s.premiered.slice(0, 4) : 0, premiered: s.premiered || '', genres: (s.genres || []).filter(g => g !== 'Anime'),
-      network: net.name || '', country: (net.country && net.country.name) || (anime ? 'Japan' : ''), runtime: s.averageRuntime || s.runtime || 0, img: https(s.image && s.image.medium), summary: text(s.summary), siteRating: s.rating && s.rating.average || 0,
-      ended: s.status === 'Ended', pop: s.weight || 0, ids: { tvmaze: s.id, imdb: s.externals && s.externals.imdb || '', tvdb: s.externals && s.externals.thetvdb || 0 } };
-  }
-  const eps = list => (list || []).filter(e => e.number).map(e => ({ s: e.season, n: e.number, name: e.name || '', at: e.airstamp || e.airdate || '', rt: e.runtime || 0 }));
-  const fromMovie = m => ({ id: 'mv' + m.id, kind: 'movie', title: m.title, year: m.release_date ? +m.release_date.slice(0, 4) : 0, premiered: m.release_date || '', genres: m.genres ? m.genres.map(g => GENRES[g.id] || g.name) : (m.genre_ids || []).map(g => GENRES[g]).filter(Boolean),
-    runtime: m.runtime || 0, img: m.poster_path ? IMG + m.poster_path : '', summary: m.overview || '', siteRating: Math.round((m.vote_average || 0) * 10) / 10, ended: true, ids: { tmdb: m.id, imdb: m.imdb_id || '' }, eps: [] });
   const fromTdTv = t => ({ id: 'x' + t.id, kind: (t.origin_country || []).includes('JP') && (t.genre_ids || []).includes(16) ? 'anime' : 'tv', title: t.name, year: t.first_air_date ? +t.first_air_date.slice(0, 4) : 0,
-    genres: (t.genre_ids || []).map(g => GENRES[g]).filter(Boolean), img: t.poster_path ? IMG + t.poster_path : '', summary: t.overview || '', siteRating: Math.round((t.vote_average || 0) * 10) / 10, ids: { tmdb: t.id } });
+    genres: (t.genre_ids || []).map(g => GENRES[g]).filter(Boolean), img: t.poster_path ? TMDB_IMG + t.poster_path : '', summary: t.overview || '', siteRating: Math.round((t.vote_average || 0) * 10) / 10, ids: { tmdb: t.id } });
   const lookup = async (k, v) => { const s = await tm('/lookup/shows?' + k + '=' + encodeURIComponent(v)); return s && fromShow(s); };
 
   async function get(id) {
     if (id.startsWith('mv')) {
-      const m = await td('/movie/' + +id.slice(2), { append_to_response: 'credits' }); if (!m) throw new Error('That movie was not found.');
-      const it = fromMovie(m), c = m.credits || {};
-      it.directors = (c.crew || []).filter(x => x.job === 'Director').map(x => x.name); it.cast = (c.cast || []).slice(0, 8).map(x => x.name);
-      it.country = (m.production_countries || [])[0] ? m.production_countries[0].name : ''; it.network = '';
-      if (m.original_language === 'ja' && it.genres.includes('Animation')) it.titles = { ja: m.original_title };
-      it.fetched = Date.now(); return it;
+      const a = MOVIE_ASK(+id.slice(2)), m = await td(a.path, a.q); if (!m) throw new Error('That movie was not found.');
+      return fromMovie(m);
     }
     if (id.startsWith('x')) {
       const x = await td('/tv/' + +id.slice(1) + '/external_ids') || {};
@@ -70,9 +53,8 @@ const RealApi = (() => {
       if (!s) throw new Error('TVmaze does not have this show yet, so its episodes cannot be tracked.');
       const it = await get(s.id); it.ids.tmdb = +id.slice(1); return it;
     }
-    const s = await tm('/shows/' + +id.slice(2) + '?embed[]=episodes&embed[]=cast'); if (!s) throw new Error('That show was not found.');
-    const it = fromShow(s), em = s._embedded || {};
-    it.eps = eps(em.episodes); it.cast = (em.cast || []).slice(0, 8).map(c => c.person.name); it.fetched = Date.now(); return it;
+    const s = await tm(TV_PATH(+id.slice(2))); if (!s) throw new Error('That show was not found.');
+    return fromShow(s);
   }
   async function search(q, kind) {
     const jobs = [];
@@ -100,9 +82,7 @@ const RealApi = (() => {
     return undefined; // not an address this app knows
   }
   async function animeTitles(it) {
-    const r = await jk('/anime?limit=5&q=' + encodeURIComponent(it.title)); const want = plainTitle(it.title), list = (r && r.data) || [];
-    const a = list.find(x => [x.title, x.title_english, ...(x.title_synonyms || [])].some(t => plainTitle(t) === want)) || list.find(x => x.year && x.year === it.year);
-    return a ? { titles: { en: a.title_english || it.title, romaji: a.title, ja: a.title_japanese || '' }, mal: a.mal_id } : null;
+    const r = await jk('/anime?limit=5&q=' + encodeURIComponent(it.title)); return pickAnime(r && r.data, it);
   }
   async function tmdbId(it) {
     if (it.ids.tmdb) return it.ids.tmdb;
@@ -135,13 +115,16 @@ const RealApi = (() => {
     return Object.values(seen).sort((x, y) => y.pop - x.pop).slice(0, 20);
   }
   const theatres = async () => (await td('/movie/now_playing', { region: local.country || 'US' })).results.map(fromMovie);
+  // Answers one question from the background check in sweep.js: null means not found, undefined means it failed.
+  async function ask(q) {
+    try {
+      if (q.svc === 'TMDB') return await td(q.path, q.q);
+      if (q.svc === 'Wikidata') return await getJSON('Wikidata', 1, 1000, 'https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q.q));
+      return await (q.svc === 'Jikan' ? jk : tm)(q.path);
+    } catch (e) { return undefined; }
+  }
   const checkKey = async () => { await td('/configuration'); return true; };
-  return { get, search, fromUrl, animeTitles, recs, browse, today, theatres, checkKey, hasMovies: () => !!key(), genres: [...new Set(Object.values(GENRES))].sort(), _fromShow: fromShow };
+  return { get, search, fromUrl, animeTitles, recs, browse, today, theatres, ask, checkKey, hasMovies: () => !!key(), genres: [...new Set(Object.values(GENRES))].sort() };
 })();
 
-// "Name Season 2" and "Name 2nd Season" both mean season 2 of "Name".
-function seasonOf(t) {
-  t = String(t || ''); const m = t.match(/^(.*?)[\s:,-]+(?:season\s+(\d+)|(\d+)(?:st|nd|rd|th)\s+season)\b.*$/i);
-  return m ? { base: m[1].trim(), season: +(m[2] || m[3]) } : { base: t.trim(), season: 1 };
-}
-if (typeof module !== 'undefined') module.exports = { RealApi, seasonOf };
+if (typeof module !== 'undefined') module.exports = { RealApi };
