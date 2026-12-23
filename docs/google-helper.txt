@@ -286,7 +286,7 @@ function ask(q) {
    The app loads it in the browser; build.sh also puts it at the top of the Google helper. */
 const DAY = 864e5;
 const STATUS = { watching: 'Watching', plan: 'Plan to watch', done: 'Completed', hold: 'On hold', dropped: 'Dropped' };
-const KINDS = { tv: 'TV', anime: 'Anime', movie: 'Movies' };
+const KINDS = { anime: 'Anime', movie: 'Movies', tv: 'TV' }; // in the order they are shown
 
 function newState() {
   return { v: 1, items: {}, lists: {}, friends: {}, skipped: {}, deleted: {}, malSnap: {}, sequels: { checked: {}, added: {} }, sweptAt: 0,

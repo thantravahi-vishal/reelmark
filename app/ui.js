@@ -1,7 +1,7 @@
 /* Reelmark screens. Text from outside always goes through esc() (the h`` template does it) before it reaches the page. */
 var local = {}; // stays on this phone: keys and helper address
 const Api = window.DemoApi || RealApi, DEMO = !!window.DemoApi, $ = s => document.querySelector(s), now = () => Date.now();
-let S = newState(), ui = { kind: 'tv', status: 'watching', sort: 'updated', month: 0, day: '', find: '', fkind: '', shown: 60, edit: false, picked: new Set(), charts: { kind: 'tv', sort: 'popular', span: 'year', genre: '', year: '' }, period: 'year', pshift: 0 };
+let S = newState(), ui = { kind: 'anime', status: 'watching', sort: 'updated', month: 0, day: '', find: '', fkind: '', shown: 60, edit: false, picked: new Set(), charts: { kind: 'anime', sort: 'popular', span: 'year', genre: '', year: '' }, period: 'year', pshift: 0 };
 const temp = {}; // titles looked at but not added yet
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -10,6 +10,8 @@ const raw = s => new Raw(s), put = v => v instanceof Raw ? v.s : Array.isArray(v
 const h = (p, ...v) => raw(p.reduce((a, x, i) => a + put(v[i - 1]) + x));
 const ICON = { home: 'M4 11 12 4l8 7v9h-6v-6h-4v6H4z', cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', find: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM20 20l-4.8-4.8', lists: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', you: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21c1-5 4-6 8-6s7 1 8 6', back: 'M15 5l-7 7 7 7', check: 'M5 12.5l4.5 4.5L19 7.5', heart: 'M12 20C5 15 3 12 3 8.500A4.500 4.500 0 0 1 12 7a4.500 4.500 0 0 1 9 1.500C21 12 19 15 12 20z', share: 'M12 15V4M8 7l4-4 4 4M6 11H5v9h14v-9h-1', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', plus: 'M12 5v14M5 12h14', more: 'M5 12h.01M12 12h.01M19 12h.01', paste: 'M8 5H6v15h12V5h-2M9 3h6v4H9z' };
 const icon = n => raw(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[n]}"/></svg>`);
+// Anime first, then movies, then TV. Sorting is stable, so the order inside each kind stays.
+const kindRank = i => Object.keys(KINDS).indexOf(i.kind), animeFirst = (list, of = x => x) => list.slice().sort((a, b) => kindRank(of(a)) - kindRank(of(b)));
 const T = it => titleOf(it, it.kind === 'anime' ? S.settings.titleLang : 'en');
 const fmtDay = t => new Date(t).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 const fmtTime = t => new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -70,15 +72,15 @@ function viewHome() {
     ${!Api.hasMovies() ? keyCard() : ''}`;
   const next = schedule(S, t, t + 120 * DAY, ['watching', 'plan', 'done'])[0];
   const up = all.filter(i => !isMovie(i) && (i.list === 'watching' || activeRewatch(i))).map(i => ({ i, e: nextEp(i, t) })).filter(x => x.e).sort((a, b) => lastSeen(b.i) - lastSeen(a.i));
-  const missed = up.filter(x => epTime(x.e) > t - 14 * DAY), rw = all.filter(i => isMovie(i) && activeRewatch(i));
+  const missed = animeFirst(up.filter(x => epTime(x.e) > t - 14 * DAY), x => x.i), queue = animeFirst([...up, ...all.filter(i => isMovie(i) && activeRewatch(i)).map(i => ({ i }))], x => x.i);
   const soon = schedule(S, t, t + 14 * DAY).slice(next ? 1 : 0, 9), recent = events(S).filter(e => e.ts).slice(0, 10);
   return h`${next ? hero(next) : ''}
-  <h2>Up next</h2>${up.length || rw.length ? [rw.map(i => ticket(i)), up.slice(0, ui.moreUp ? 200 : 6).map(x => ticket(x.i, x.e))] : h`<p class="dim">You are caught up on everything you are watching.</p>`}
-  ${up.length > 6 && !ui.moreUp ? h`<button class="btn soft" data-do="set" data-k="moreUp" data-v="1">Show all ${up.length}</button>` : ''}
+  <h2>Up next</h2>${queue.length ? queue.slice(0, ui.moreUp ? 200 : 6).map(x => ticket(x.i, x.e)) : h`<p class="dim">You are caught up on everything you are watching.</p>`}
+  ${queue.length > 6 && !ui.moreUp ? h`<button class="btn soft" data-do="set" data-k="moreUp" data-v="1">Show all ${queue.length}</button>` : ''}
   ${missed.length ? h`<h2>New episodes you missed</h2><div class="shelf">${missed.map(x => card(x.i, 'Aired ' + fmtDay(epTime(x.e)), epLabel(x.e)))}</div>` : ''}
   ${soon.length ? h`<h2>Coming up for you</h2><div class="shelf">${soon.map(x => card(x.it, fmtDay(x.t) + (x.allDay ? '' : ', ' + fmtTime(x.t)), x.ep ? epLabel(x.ep) : 'Release'))}</div>` : ''}
-  <h2>New on TV today</h2><div id="today" class="shelf"><p class="dim">Loading…</p></div>
   <h2>In theatres</h2><div id="theatres" class="shelf"><p class="dim">Loading…</p></div>
+  <h2>New on TV today</h2><div id="today" class="shelf"><p class="dim">Loading…</p></div>
   ${recent.length ? h`<h2>Recently watched</h2><div class="shelf">${recent.map(e => card(e.it, fmtDay(e.ts), e.ep ? epLabel(e.ep) : ''))}</div><a href="#history">Full history</a>` : ''}`;
 }
 const lastSeen = i => Math.max(i.added || 0, ...Object.values(currentSeen(i)));
@@ -125,8 +127,8 @@ function chartQuery() { const c = ui.charts, days = { week: 7, month: 30, year: 
 const chartCard = x => { const m = mine(x.id) || Object.values(S.items).find(i => i.list && !isMovie(i) && x.id[0] === 'x' && i.ids.tmdb === x.ids.tmdb); return card(m || x, null, m ? STATUS[m.list] : x.siteRating || ''); };
 async function getRecs() {
   const seeds = seedsOf(S); if (!seeds.length) return [];
-  if (ui.recs && ui.recs.t > now() - 36e5) return rankRecs(S, ui.recs.v).slice(0, 24);
-  const v = await Api.recs(seeds); ui.recs = { t: now(), v }; return rankRecs(S, v).slice(0, 24);
+  if (ui.recs && ui.recs.t > now() - 36e5) return animeFirst(rankRecs(S, ui.recs.v).slice(0, 24));
+  const v = await Api.recs(seeds); ui.recs = { t: now(), v }; return animeFirst(rankRecs(S, v).slice(0, 24));
 }
 const recCard = r => h`<div>${card(r, r.why.length ? 'Because you liked ' + r.why[0] : null)}<button class="chip" style="margin-top:6px;width:100%;padding:0 4px;font-size:13px" data-do="skip" data-id="${r.id}">Not for me</button></div>`;
 let searchN = 0;
@@ -137,6 +139,7 @@ async function runSearch() {
     if (url && url.id) { if (n === searchN) location.hash = '#t-' + keep(url).id; return; }
     list = url === undefined ? await Api.search(q, ui.fkind) : [];
     if (n !== searchN || !$('#results')) return;
+    const same = list.filter(x => plainTitle(x.title) === plainTitle(q)); list = [...animeFirst(same), ...list.filter(x => !same.includes(x))]; // the title you typed first, its anime before the rest
     list.forEach(keep);
     el.innerHTML = h`${chips('fkind', [['', 'All'], ...Object.entries(KINDS)], ui.fkind)}${list.length ? h`<div class="grid">${list.map(chartCard)}</div>` : h`<p class="dim">Nothing matched "${q}". Check the spelling, or try the original title.</p>`}${!Api.hasMovies() ? keyCard() : ''}<p style="margin-top:18px"><button class="btn soft" data-do="clearfind">Clear search</button></p>`;
   } catch (e) { if (n === searchN && $('#results')) el.innerHTML = e.needKey ? keyCard().s : h`<p>${e.message}</p><button class="btn soft" data-do="retry">Try again</button>`.s; }
@@ -335,7 +338,7 @@ function render() {
   if ($('#heat')) $('#heat').scrollLeft = heatX;
   const row = $('#seasons'), cur = row && row.querySelector('[aria-pressed=true]'); if (cur) row.scrollLeft = cur.offsetLeft - row.offsetLeft - (row.clientWidth - cur.offsetWidth) / 2;
   scrollTo(0, same ? y : sub ? 0 : TABS.some(t => t[0] === x) ? scrolls[x] || 0 : 0);
-  if (x === 'home' && $('#today')) { fill('#today', () => cached('today', Api.today), r => { keep(r); return card(r, r.airs ? fmtTime(r.airs) + (r.network ? ', ' + r.network : '') : null, r.ep); }); fill('#theatres', () => cached('theatres', Api.theatres), r => { keep(r); return chartCard(r); }); }
+  if (x === 'home' && $('#today')) { fill('#today', () => cached('today', Api.today).then(l => animeFirst(l)), r => { keep(r); return card(r, r.airs ? fmtTime(r.airs) + (r.network ? ', ' + r.network : '') : null, r.ep); }); fill('#theatres', () => cached('theatres', Api.theatres), r => { keep(r); return chartCard(r); }); }
   if (x === 'discover') { if (ui.find) runSearch(); else { fill('#recs', getRecs, r => { keep(r); return recCard(r); }); ui.charts.page = 1; fill('#charts', () => Api.browse(chartQuery()), r => { keep(r); return chartCard(r); }); } }
 }
 const memo = {}; const cached = (k, f) => memo[k] && memo[k].t > now() - 18e5 ? memo[k].p : (memo[k] = { t: now(), p: f().catch(e => { delete memo[k]; throw e; }) }).p;
