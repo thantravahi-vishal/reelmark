@@ -8,7 +8,7 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => '&#' + c.ch
 class Raw { constructor(s) { this.s = s; } toString() { return this.s; } }
 const raw = s => new Raw(s), put = v => v instanceof Raw ? v.s : Array.isArray(v) ? v.map(put).join('') : v === false || v == null ? '' : esc(v);
 const h = (p, ...v) => raw(p.reduce((a, x, i) => a + put(v[i - 1]) + x));
-const ICON = { home: 'M4 11 12 4l8 7v9h-6v-6h-4v6H4z', cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', find: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM20 20l-4.8-4.8', lists: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', you: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21c1-5 4-6 8-6s7 1 8 6', back: 'M15 5l-7 7 7 7', check: 'M5 12.5l4.5 4.5L19 7.5', heart: 'M12 20C5 15 3 12 3 8.500A4.500 4.500 0 0 1 12 7a4.500 4.500 0 0 1 9 1.500C21 12 19 15 12 20z', share: 'M12 15V4M8 7l4-4 4 4M6 11H5v9h14v-9h-1', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', paste: 'M8 5H6v15h12V5h-2M9 3h6v4H9z' };
+const ICON = { home: 'M4 11 12 4l8 7v9h-6v-6h-4v6H4z', cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', find: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM20 20l-4.8-4.8', lists: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', you: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21c1-5 4-6 8-6s7 1 8 6', back: 'M15 5l-7 7 7 7', check: 'M5 12.5l4.5 4.5L19 7.5', heart: 'M12 20C5 15 3 12 3 8.500A4.500 4.500 0 0 1 12 7a4.500 4.500 0 0 1 9 1.500C21 12 19 15 12 20z', share: 'M12 15V4M8 7l4-4 4 4M6 11H5v9h14v-9h-1', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', plus: 'M12 5v14M5 12h14', more: 'M5 12h.01M12 12h.01M19 12h.01', paste: 'M8 5H6v15h12V5h-2M9 3h6v4H9z' };
 const icon = n => raw(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[n]}"/></svg>`);
 const T = it => titleOf(it, it.kind === 'anime' ? S.settings.titleLang : 'en');
 const fmtDay = t => new Date(t).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
@@ -181,7 +181,8 @@ const COUNTRIES = [['IN', 'India'], ['US', 'United States'], ['GB', 'United King
 const watchIn = () => S.settings.watchIn || 'IN', places = {};
 // These services open straight on a search for the title. The rest go through TMDB's page, which has the exact links.
 const SEARCH_AT = [[/^netflix/i, 'https://www.netflix.com/search?q='], [/^(amazon )?prime video|^amazon prime video/i, 'https://www.primevideo.com/search?phrase='], [/^crunchyroll$/i, 'https://www.crunchyroll.com/search?q='], [/^youtube/i, 'https://www.youtube.com/results?search_query=']];
-function watchSeason(it) { if (isMovie(it)) return 0; const n = nextEp(it, now()) || upcomingEp(it, now()), l = eps(it); return n ? n.s : l.length ? l[l.length - 1].s : 0; }
+// The season you picked on the page, otherwise the one you are on.
+function watchSeason(it) { if (isMovie(it)) return 0; if (ui.season && ui.season.id === it.id && eps(it).some(e => e.s === ui.season.s)) return ui.season.s; const n = nextEp(it, now()) || upcomingEp(it, now()), l = eps(it); return n ? n.s : l.length ? l[l.length - 1].s : 0; }
 function watchBox(it) {
   const c = watchIn(), where = (COUNTRIES.find(x => x[0] === c) || [c, c])[1], s = watchSeason(it), k = it.id + c + s, w = places[k], head = h`<h3>Where to watch in ${where}</h3>`;
   if (!Api.hasMovies()) return h`${head}<p>This needs your free TMDB key. Add it in You, then Setup.</p>`;
@@ -198,21 +199,45 @@ function viewTitle(id) {
   const it = S.items[id] || temp[id];
   if (!it || (!it.fetched && !it.failed)) { load(id); if (!it) return h`<p class="wait">Loading…</p>`; }
   if (it.failed) return h`<div class="empty"><h3>This title did not load</h3><p>${it.failed}</p><button class="btn" data-do="reload" data-id="${id}">Try again</button></div>`;
-  const t = now(), p = progress(it, t), n = !isMovie(it) && nextEp(it, t), up = upcomingEp(it, t), rw = activeRewatch(it), seen = currentSeen(it), seasons = [...new Set(eps(it).map(e => e.s))], open = ui.season && ui.season.id === id ? ui.season.s : n ? n.s : seasons[seasons.length - 1], done = (it.rewatches || []).filter(r => r.end);
-  const future = isMovie(it) && it.premiered && epTime({ at: it.premiered }) > t, when = up ? epTime(up) : future ? epTime({ at: it.premiered }) : 0;
+  const t = now(), p = progress(it, t), n = !isMovie(it) && nextEp(it, t), up = upcomingEp(it, t), rw = activeRewatch(it), seen = currentSeen(it);
+  const future = isMovie(it) && it.premiered && epTime({ at: it.premiered }) > t, when = up ? epTime(up) : future ? epTime({ at: it.premiered }) : 0, tool = (act, ic, label, on) => h`<button class="tool" data-do="${act}" data-id="${id}" aria-label="${label}" ${raw(on === undefined ? '' : 'aria-pressed="' + on + '"')}>${icon(ic)}</button>`;
+  const main = isMovie(it) ? (future ? '' : h`<button class="btn gold" data-do="movie" data-id="${id}">${icon('check')}${rw ? 'Watched again' : 'm' in seen ? 'Watched' : 'Mark watched'}</button>`) : n ? h`<button class="btn gold" data-do="ep" data-id="${id}" data-ep="${epKey(n)}" aria-label="Mark ${epLabel(n)} as watched">${icon('check')}${epLabel(n)}</button>` : p.aired ? h`<span class="upto">${icon('check')}All caught up</span>` : '';
   return h`<div class="detail">${poster(it)}<div><h1>${T(it)}</h1><p>${[it.year, isMovie(it) ? 'Movie' : KINDS[it.kind], it.network, it.runtime ? it.runtime + ' min' : ''].filter(Boolean).join(' · ')}</p>${it.genres && it.genres.length ? h`<p>${it.genres.join(', ')}</p>` : ''}${it.siteRating ? h`<p>Public rating ${it.siteRating}</p>` : ''}</div></div>
   ${chips('list:' + id, Object.entries(STATUS).filter(([k]) => !isMovie(it) || k !== 'watching'), it.list || '')}
-  <div class="row" style="margin:6px 0 16px">${isMovie(it) && !future ? h`<button class="btn gold" data-do="movie" data-id="${id}">${icon('check')}${rw ? 'Finished rewatching' : 'm' in seen ? 'Watched. Tap to undo' : 'Mark as watched'}</button>` : n ? h`<button class="btn gold" data-do="ep" data-id="${id}" data-ep="${epKey(n)}">${icon('check')}Watched ${epLabel(n)}</button>` : ''}
-  <button class="btn soft" data-do="fav" data-id="${id}" aria-pressed="${!!it.fav}" style="${it.fav ? 'color:var(--accent)' : ''}">${icon('heart')}${it.fav ? 'Favourite' : 'Add to favourites'}</button><button class="btn soft" data-do="tolist" data-id="${id}">Add to a list</button><button class="btn soft" data-do="share" data-id="${id}" aria-label="Share">${icon('share')}</button></div>
+  <div class="tools">${main}${tool('fav', 'heart', 'Favourite', !!it.fav)}${tool('tolist', 'plus', 'Add to a list')}${tool('share', 'share', 'Share')}${tool('menu', 'more', 'More')}</div>
+  ${rw ? h`<p class="dim">Rewatching since ${fmtDay(rw.start)}.</p>` : ''}${when ? h`<div class="next"><span>${up ? epLabel(up) + (up.n === 1 ? ', a new season,' : '') + ' airs ' + fmtDay(when) + (up.at.length > 10 ? ', ' + fmtTime(when) : '') : 'Out ' + fmtDay(when)}</span><div class="clock" data-t="${when}">${clock(when)}</div></div>` : ''}
+  ${isMovie(it) ? '' : seasonBox(it, seen, n, p, t)}
   <div class="panel" id="watch" data-id="${id}">${watchBox(it)}</div>
-  ${when ? h`<div class="panel" style="background:var(--ticket);color:var(--tink)"><b>${up ? epLabel(up) + (up.n === 1 ? ', a new season,' : '') + ' airs ' + fmtDay(when) + (up.at.length > 10 ? ', ' + fmtTime(when) : '') : 'Out ' + fmtDay(when)}</b><div class="clock" data-t="${when}" style="margin-top:10px">${clock(when)}</div></div>` : ''}
-  ${it.from && S.items[it.from] ? h`<p class="dim">Added for you as the sequel to <a href="#t-${it.from}">${T(S.items[it.from])}</a>.</p>` : ''}${it.summary ? h`<p>${it.summary}</p>` : ''}${it.directors && it.directors.length ? h`<p class="dim">Directed by ${it.directors.join(', ')}</p>` : ''}${it.cast && it.cast.length ? h`<p class="dim">With ${it.cast.join(', ')}</p>` : ''}
-  <div class="two"><div class="panel"><h3>My rating</h3><div class="stars">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(r => h`<button class="${it.rating >= r ? 'on' : ''}" data-do="rate" data-id="${id}" data-v="${r}" aria-label="Rate ${r} of 10">${r}</button>`)}</div></div>
-  <div class="panel"><h3>Rewatching</h3>${rw ? h`<p>Started ${fmtDay(rw.start)}. ${isMovie(it) ? '' : p.seen + ' of ' + p.aired + ' episodes so far.'}</p><button class="btn soft" data-do="stoprw" data-id="${id}">Stop this rewatch</button>` : h`<p>${done.length ? 'Rewatched ' + plural(done.length, 'time') + '.' : 'Not rewatched yet.'}</p>${Object.keys(it.seen || {}).length ? h`<button class="btn soft" data-do="rw" data-id="${id}">Start a rewatch</button>` : ''}`}${done.map(r => h`<p style="margin-top:8px"><small>${fmtDay(r.start)} to ${fmtDay(r.end)}, ${plural(Object.keys(r.seen).length, isMovie(it) ? 'viewing' : 'episode')}, ${dur(Object.keys(r.seen).length * minutesOf(it))}</small></p>`)}</div></div>
-  ${seasons.length ? h`<div class="panel"><h3>Episodes</h3><p class="dim">${p.seen} of ${p.aired} watched</p>${seasons.map(s => { const list = eps(it).filter(e => e.s === s), out = list.filter(e => epTime(e) <= t), k = out.filter(e => epKey(e) in seen).length; return h`<details data-season="${s}" ${raw(s === open ? 'open' : '')}><summary>Season ${s}<span>${k} of ${list.length}</span></summary>${out.length ? h`<button class="btn soft" data-do="season" data-id="${id}" data-v="${s}">${k === out.length ? 'Unmark season' : 'Mark season as watched'}</button>` : ''}<ul class="eps">${list.map(e => { const ts = seen[epKey(e)], on = epKey(e) in seen, aired = epTime(e) <= t; return h`<li><span>${e.n}. ${e.name || 'Episode ' + e.n}<br><small>${on && ts ? 'Watched ' + fmtDay(ts) : it.own ? 'Air date not known' : e.at ? (aired ? 'Aired ' : 'Airs ') + new Date(epTime(e)).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : 'Date not set'}</small></span>${aired ? h`<button class="chk" data-do="ep" data-id="${id}" data-ep="${epKey(e)}" aria-pressed="${on}" aria-label="${epLabel(e)} watched">${icon('check')}</button>` : ''}</li>`; })}</ul></details>`; })}</div>` : ''}
-  <div class="panel"><h3>My notes</h3><label class="field">Short memo, up to 140 characters<input id="memo" maxlength="140" value="${it.memo || ''}" data-note="memo" data-id="${id}"></label><label class="field">Full review<textarea id="review" rows="4" data-note="review" data-id="${id}">${it.review || ''}</textarea></label>${it.memo || it.review ? h`<button class="btn soft" data-do="share" data-id="${id}">Share my review</button>` : ''}</div>
-  ${it.kind === 'anime' ? h`<div class="panel"><h3>MyAnimeList numbers</h3><p class="dim">MyAnimeList keeps each season as its own entry. Sync uses the number from the entry's web address.</p>${seasons.map(s => h`<label class="field">Season ${s}<input inputmode="numeric" id="mal-${s}" data-mal="${s}" data-id="${id}" value="${(it.mal || {})[s] || ''}"></label>`)}</div>` : ''}
-  ${it.list ? h`<button class="btn soft" data-do="remove" data-id="${id}">Remove from my library</button>` : ''}`;
+  ${aboutBox(it)}`;
+}
+const PEEK = 5; // episodes shown before "Show all"
+function seasonBox(it, seen, n, p, t) {
+  const seasons = [...new Set(eps(it).map(e => e.s))]; if (!seasons.length) return '';
+  const s = watchSeason(it), list = eps(it).filter(e => e.s === s), out = list.filter(e => epTime(e) <= t), k = out.filter(e => epKey(e) in seen).length, all = ui.allEps === it.id + s || list.length <= PEEK + 1;
+  const at = n && n.s === s ? list.findIndex(e => epKey(e) === epKey(n)) : 0, from = all ? 0 : Math.max(0, Math.min(at - 1, list.length - PEEK)), some = all ? list : list.slice(from, from + PEEK);
+  const full = x => { const l = eps(it).filter(e => e.s === x && epTime(e) <= t); return l.length && l.every(e => epKey(e) in seen); };
+  return h`<section class="seasons"><div class="split"><h2>Seasons</h2><small>${p.seen} of ${p.aired} watched</small></div>
+  <div class="chips" id="seasons">${seasons.map(x => h`<button class="chip" data-do="pick" data-id="${it.id}" data-v="${x}" aria-pressed="${x === s}">${x > 1900 ? x : 'Season ' + x}${full(x) ? h`<span class="ok" aria-label="watched">${icon('check')}</span>` : ''}</button>`)}</div>
+  <div class="panel"><div class="split"><h3>Episodes</h3><small>${k} of ${list.length}</small></div>
+  <ul class="eps">${some.map(e => { const ts = seen[epKey(e)], on = epKey(e) in seen, aired = epTime(e) <= t; return h`<li><span>${e.n}. ${e.name || 'Episode ' + e.n}<br><small>${on && ts ? 'Watched ' + fmtDay(ts) : it.own ? 'Air date not known' : e.at ? (aired ? 'Aired ' : 'Airs ') + new Date(epTime(e)).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : 'Date not set'}</small></span>${aired ? h`<button class="chk" data-do="ep" data-id="${it.id}" data-ep="${epKey(e)}" aria-pressed="${on}" aria-label="${epLabel(e)} watched">${icon('check')}</button>` : ''}</li>`; })}</ul>
+  <div class="links">${list.length > PEEK + 1 ? h`<button data-do="alleps" data-id="${it.id}" data-v="${s}">${all ? 'Show fewer' : 'Show all ' + list.length}</button>` : ''}${out.length ? h`<button data-do="season" data-id="${it.id}" data-v="${s}">${k === out.length ? 'Unmark season' : 'Mark season watched'}</button>` : ''}</div></div></section>`;
+}
+function aboutBox(it) {
+  const from = it.from && S.items[it.from], long = (it.summary || '').length > 220, open = ui.about === it.id; if (!it.summary && !from && !(it.cast || []).length && !(it.directors || []).length) return '';
+  return h`<div class="panel"><h3>About</h3>${it.summary ? h`<p class="${long && !open ? 'clamp' : ''}">${it.summary}</p>${long ? h`<div class="links"><button data-do="about" data-id="${it.id}">${open ? 'Show less' : 'Read more'}</button></div>` : ''}` : ''}${it.directors && it.directors.length ? h`<p class="dim">Directed by ${it.directors.join(', ')}</p>` : ''}${it.cast && it.cast.length ? h`<p class="dim">With ${it.cast.join(', ')}</p>` : ''}${from ? h`<p class="dim">Added for you as the sequel to <a href="#t-${it.from}">${T(from)}</a>.</p>` : ''}</div>`;
+}
+// Things used now and then live behind the "..." button, so the page itself stays short.
+function moreDialog(id) {
+  const it = item({ id }), rw = activeRewatch(it), done = (it.rewatches || []).filter(r => r.end).length, opt = (act, label, note) => h`<button class="opt" data-do="${act}" data-id="${id}"><b>${label}</b>${note ? h`<small>${note}</small>` : ''}</button>`;
+  dialog(h`<h2>${T(it)}</h2>${opt('mynotes', 'Rate or write a note', it.rating ? 'Rated ' + it.rating + ' of 10' : '')}${rw ? opt('stoprw', 'Stop this rewatch') : Object.keys(it.seen || {}).length ? opt('rw', 'Start a rewatch', done ? 'Rewatched ' + plural(done, 'time') : '') : ''}${it.kind === 'anime' && Object.keys(S.malSnap || {}).length ? opt('malnums', 'MyAnimeList numbers') : ''}${it.list ? opt('remove', 'Remove from my library') : ''}<div class="row end" style="margin-top:14px"><button class="btn soft" data-do="close">Close</button></div>`);
+}
+function notesDialog(id) {
+  const it = item({ id });
+  dialog(h`<h2>Rate or write a note</h2><div class="stars">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(r => h`<button class="${it.rating >= r ? 'on' : ''}" data-do="rate" data-id="${id}" data-v="${r}" aria-label="Rate ${r} of 10">${r}</button>`)}</div><label class="field" style="margin-top:16px">Short memo, up to 140 characters<input id="memo" maxlength="140" value="${it.memo || ''}" data-note="memo" data-id="${id}"></label><label class="field">Full review<textarea id="review" rows="4" data-note="review" data-id="${id}">${it.review || ''}</textarea></label><div class="row end"><button class="btn" data-do="close">Done</button></div>`);
+}
+function malDialog(id) {
+  const it = item({ id }), seasons = [...new Set(eps(it).map(e => e.s))];
+  dialog(h`<h2>MyAnimeList numbers</h2><p class="dim">MyAnimeList keeps each season as its own entry. Sync uses the number from the entry's web address.</p>${seasons.map(s => h`<label class="field">Season ${s}<input inputmode="numeric" id="mal-${s}" data-mal="${s}" data-id="${id}" value="${(it.mal || {})[s] || ''}"></label>`)}<div class="row end"><button class="btn" data-do="close">Done</button></div>`);
 }
 const loading = {};
 async function load(id, force) {
@@ -300,7 +325,7 @@ const TABS = [['home', 'Home', 'home'], ['calendar', 'Calendar', 'cal'], ['disco
 const VIEWS = { home: [viewHome, 'Reelmark'], calendar: [viewCalendar, 'Calendar'], discover: [viewDiscover, 'Discover'], lists: [viewLists, 'Lists'], you: [viewYou, 'You'], review: [viewReview, 'In review', 'you'], history: [viewHistory, 'History', 'you'], friends: [viewFriends, 'Friends', 'you'], setup: [viewSetup, 'Setup', 'you'], about: [viewAbout, 'Features', 'you'] };
 let route = '', trail = 0; const scrolls = {};
 function render() {
-  const x = location.hash.slice(1) || 'home', same = x === route; if (!same) { scrolls[route] = scrollY; Object.assign(ui, { shown: 60, edit: false, moreUp: '' }); ui.picked.clear(); route = x; }
+  const x = location.hash.slice(1) || 'home', same = x === route; if (!same) { scrolls[route] = scrollY; Object.assign(ui, { shown: 60, edit: false, moreUp: '', season: null, allEps: '', about: '' }); ui.picked.clear(); route = x; }
   const y = scrollY, id = x.slice(2), sub = /^[tl]-/.test(x), v = VIEWS[x] || VIEWS.home, l = x[0] === 'l' && sub ? S.lists[id] : null, open = same && document.querySelector('details[open]') ? [...document.querySelectorAll('details')].map(d => d.open) : null;
   const heatX = $('#heat') ? $('#heat').scrollLeft : 1e4;
   $('#bar').innerHTML = h`<div>${sub || v[2] ? h`<button data-do="back" data-up="${v[2] || (x[0] === 'l' ? 'lists' : 'home')}" aria-label="Back">${icon('back')}</button>` : ''}<h1>${sub ? (x[0] === 't' ? '' : l ? l.name : 'Favourites') : v[1]}</h1>${DEMO && !sub ? h`<span class="try">Preview with made-up titles</span>` : ''}</div>`.s;
@@ -308,6 +333,7 @@ function render() {
   $('#nav').innerHTML = TABS.map(([k, n, i]) => h`<a href="#${k}" ${raw(k === x || v[2] === k && !sub ? 'aria-current="page"' : '')}>${icon(i)}${n}</a>`.s).join('');
   if (open) document.querySelectorAll('details').forEach((d, i) => { if (open[i] !== undefined) d.open = open[i]; });
   if ($('#heat')) $('#heat').scrollLeft = heatX;
+  const row = $('#seasons'), cur = row && row.querySelector('[aria-pressed=true]'); if (cur) row.scrollLeft = cur.offsetLeft - row.offsetLeft - (row.clientWidth - cur.offsetWidth) / 2;
   scrollTo(0, same ? y : sub ? 0 : TABS.some(t => t[0] === x) ? scrolls[x] || 0 : 0);
   if (x === 'home' && $('#today')) { fill('#today', () => cached('today', Api.today), r => { keep(r); return card(r, r.airs ? fmtTime(r.airs) + (r.network ? ', ' + r.network : '') : null, r.ep); }); fill('#theatres', () => cached('theatres', Api.theatres), r => { keep(r); return chartCard(r); }); }
   if (x === 'discover') { if (ui.find) runSearch(); else { fill('#recs', getRecs, r => { keep(r); return recCard(r); }); ui.charts.page = 1; fill('#charts', () => Api.browse(chartQuery()), r => { keep(r); return chartCard(r); }); } }
@@ -420,11 +446,13 @@ const DO = {
   ep(d) { const it = item(d), on = d.ep in currentSeen(it); if (on) change(it, 'Unmarked', i => unmark(i, [d.ep])); else markUpTo(it, [d.ep], labelOf(d.ep)); render(); },
   season(d) { const it = item(d), k = eps(it).filter(e => e.s === +d.v && epTime(e) <= now()).map(epKey), all = k.every(x => x in currentSeen(it)); ui.season = { id: d.id, s: +d.v }; if (all) change(it, 'Season unmarked', i => unmark(i, k)); else markUpTo(it, k, 'Season ' + d.v); render(); },
   movie(d) { const it = item(d), on = 'm' in currentSeen(it); change(it, on ? 'Unmarked' : 'Marked as watched', i => on ? unmark(i, ['m']) : mark(i, ['m'], now())); render(); },
-  rate(d) { const it = item(d), v = +d.v; change(it, it.rating === v ? 'Rating removed' : 'Rated ' + v + ' of 10', i => { i.rating = i.rating === v ? 0 : v; if (!i.list) { if (isMovie(i)) mark(i, ['m'], now()); else i.list = 'watching'; } }); render(); },
+  rate(d) { const it = item(d), v = +d.v; change(it, it.rating === v ? 'Rating removed' : 'Rated ' + v + ' of 10', i => { i.rating = i.rating === v ? 0 : v; if (!i.list) { if (isMovie(i)) mark(i, ['m'], now()); else i.list = 'watching'; } }); render(); if ($('#dlg').open) notesDialog(d.id); },
   fav(d) { const it = item(d); change(it, it.fav ? 'Removed from favourites' : 'Added to favourites', i => { i.fav = !i.fav; i.list = i.list || 'plan'; }); render(); },
-  rw(d) { change(item(d), 'Rewatch started', i => startRewatch(i, now())); render(); },
-  stoprw(d) { change(item(d), 'Rewatch stopped', i => { const r = activeRewatch(i); if (Object.keys(r.seen).length) r.end = now(); else i.rewatches.splice(i.rewatches.indexOf(r), 1); }); render(); },
-  remove(d) { const it = S.items[d.id]; drop([d.id]); toast('Removed from your library', () => { S.items[it.id] = touch(it, now()); delete S.deleted[it.id]; save(); render(); }); render(); },
+  menu(d) { moreDialog(d.id); }, mynotes(d) { notesDialog(d.id); }, malnums(d) { malDialog(d.id); },
+  pick(d) { ui.season = { id: d.id, s: +d.v }; ui.allEps = ''; render(); }, alleps(d) { const k = d.id + d.v; ui.allEps = ui.allEps === k ? '' : k; ui.season = { id: d.id, s: +d.v }; render(); }, about(d) { ui.about = ui.about === d.id ? '' : d.id; render(); },
+  rw(d) { $('#dlg').close(); delete ui.season; change(item(d), 'Rewatch started', i => startRewatch(i, now())); render(); },
+  stoprw(d) { $('#dlg').close(); change(item(d), 'Rewatch stopped', i => { const r = activeRewatch(i); if (Object.keys(r.seen).length) r.end = now(); else i.rewatches.splice(i.rewatches.indexOf(r), 1); }); render(); },
+  remove(d) { $('#dlg').close(); const it = S.items[d.id]; drop([d.id]); toast('Removed from your library', () => { S.items[it.id] = touch(it, now()); delete S.deleted[it.id]; save(); render(); }); render(); },
   skip(d) { S.skipped[d.id] = 1; save(); render(); },
   tolist(d) { const ls = Object.values(S.lists).filter(l => !l.auto); dialog(h`<h2>Add to a list</h2>${ls.map(l => h`<label class="tick"><input type="checkbox" data-inlist="${l.id}" data-id="${d.id}" ${raw((l.items || []).includes(d.id) ? 'checked' : '')}>${l.name}</label>`)}${ls.length ? '' : h`<p>You have no lists yet.</p>`}<div class="row end"><button class="btn soft" data-do="newlist">New list</button><button class="btn" data-do="close">Done</button></div>`); },
   newlist() { listDialog({}); }, editlist(d) { listDialog(S.lists[d.id]); },
@@ -487,7 +515,6 @@ document.addEventListener('change', e => {
     toast(plural(ids.length, 'title') + (act === 'remove' ? ' removed' : ' moved'), () => { JSON.parse(old).forEach(i => { S.items[i.id] = touch(i, now()); delete S.deleted[i.id]; }); save(); render(); }); }
 });
 let typeT; document.addEventListener('input', e => { if (e.target.id === 'q') { clearTimeout(typeT); const v = e.target.value; typeT = setTimeout(() => { if (v === ui.find || (v.trim().length < 2 && v)) return; ui.find = v; if (!v) return render(); if (!$('#results')) return; $('#results').innerHTML = '<p class="dim">Searching…</p>'; runSearch(); }, 450); } });
-document.addEventListener('toggle', e => { if (e.target.dataset && e.target.dataset.season && e.target.open && route[0] === 't') ui.season = { id: route.slice(2), s: +e.target.dataset.season }; }, true);
 
 (async () => {
   try { local = JSON.parse(localStorage.getItem('reelmark-local') || '{}'); } catch (e) { }
