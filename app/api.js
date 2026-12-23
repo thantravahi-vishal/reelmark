@@ -44,16 +44,16 @@ const RealApi = (() => {
 
   async function get(id) {
     if (id.startsWith('mv')) {
-      const a = MOVIE_ASK(+id.slice(2)), m = await td(a.path, a.q); if (!m) throw new Error('That movie was not found.');
+      const a = MOVIE_ASK(+id.slice(2)), m = await td(a.path, a.q); if (!m) throw Object.assign(new Error('That movie was not found.'), { notFound: true });
       return fromMovie(m);
     }
     if (id.startsWith('x')) {
       const x = await td('/tv/' + +id.slice(1) + '/external_ids') || {};
       const s = (x.tvdb_id && await lookup('thetvdb', x.tvdb_id)) || (x.imdb_id && await lookup('imdb', x.imdb_id));
-      if (!s) throw new Error('TVmaze does not have this show yet, so its episodes cannot be tracked.');
+      if (!s) throw Object.assign(new Error('TVmaze does not have this show yet, so its episodes cannot be tracked.'), { notFound: true });
       const it = await get(s.id); it.ids.tmdb = +id.slice(1); return it;
     }
-    const s = await tm(TV_PATH(+id.slice(2))); if (!s) throw new Error('That show was not found.');
+    const s = await tm(TV_PATH(+id.slice(2))); if (!s) throw Object.assign(new Error('That show was not found.'), { notFound: true });
     return fromShow(s);
   }
   async function search(q, kind) {
@@ -123,8 +123,10 @@ const RealApi = (() => {
       return await (q.svc === 'Jikan' ? jk : tm)(q.path);
     } catch (e) { return undefined; }
   }
+  // Which season of which show each anime entry is. Read only while importing from Simkl; about 3.5 MB.
+  const animeMap = async () => { const r = await fetch('https://raw.githubusercontent.com/Anime-Lists/anime-lists/master/anime-list-master.xml'); if (!r.ok) throw new Error('The anime season list did not answer.'); return r.text(); };
   const checkKey = async () => { await td('/configuration'); return true; };
-  return { get, search, fromUrl, animeTitles, recs, browse, today, theatres, ask, checkKey, hasMovies: () => !!key(), genres: [...new Set(Object.values(GENRES))].sort() };
+  return { get, search, fromUrl, animeTitles, recs, browse, today, theatres, ask, animeMap, checkKey, hasMovies: () => !!key(), genres: [...new Set(Object.values(GENRES))].sort() };
 })();
 
 if (typeof module !== 'undefined') module.exports = { RealApi };

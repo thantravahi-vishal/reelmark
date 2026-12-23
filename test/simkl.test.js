@@ -10,9 +10,10 @@ const cat = {
   tv4: { title: 'Plain Show', year: 2020, tvdb: 400, eps: [...season(1, 6, 2020), ...season(2, 6, 2021)] }
 };
 const full = id => ({ id, kind: id === 'tv4' ? 'tv' : 'anime', ended: false, genres: [], ids: { tvdb: cat[id].tvdb }, seen: {}, ...JSON.parse(JSON.stringify(cat[id])) });
-const fake = o => ({ async search(q) { return Object.keys(cat).filter(k => plainTitle(cat[k].title) === plainTitle(q)).map(full); }, async get(id) { if (o && o.down) throw new Error('No connection'); return full(id); },
+const fake = o => ({ async animeMap() { return (o && o.xml) || ""; }, async search(q) { return Object.keys(cat).filter(k => plainTitle(cat[k].title) === plainTitle(q)).map(full); }, async get(id) { if (o && o.down) throw new Error('No connection'); return full(id); },
   async fromUrl(u) { const m = u.match(/id=(\d+)/); const k = m && Object.keys(cat).find(k => cat[k].tvdb === +m[1]); return k ? full(k) : null; } });
-const an = (title, year, status, count, total, o = {}) => ({ status, watched_episodes_count: count, total_episodes_count: total, not_aired_episodes_count: 0, last_watched_at: '2024-05-01T10:00:00Z', anime_type: 'tv', show: { title, year, ids: { simkl: 1, ...o.ids } }, ...o.x });
+let sid = 1;
+const an = (title, year, status, count, total, o = {}) => ({ status, watched_episodes_count: count, total_episodes_count: total, not_aired_episodes_count: 0, last_watched_at: '2024-05-01T10:00:00Z', anime_type: 'tv', show: { title, year, ids: { simkl: ++sid, ...o.ids } }, ...o.x });
 const go = async (j, api = fake(), s = core.newState()) => { const r = imp.readJSON(JSON.stringify(j), 'SimklBackup.json'); return { s, x: await imp.runImport(s, r.recs, api, () => { }) }; };
 const count = (it, s) => Object.keys(it.seen).filter(k => k.startsWith(s + 'x')).length;
 
@@ -21,10 +22,10 @@ test('anime seasons join one title, split halves included', async () => {
     an('Titan Wall Season 3 Part 2', 2019, 'watching', 4, 10, { ids: { ...ids, mal: '33' } }), an('Titan Wall', 2013, 'completed', 25, 25, { ids: { ...ids, mal: '11' }, x: { user_rating: 9 } }), an('Titan Wall Season 3', 2018, 'completed', 12, 12, { ids })] });
   const it = s.items.tv1; assert.equal(Object.keys(s.items).length, 1); assert.equal(count(it, 1), 25); assert.equal(count(it, 2), 0); assert.equal(count(it, 3), 16); assert.ok('3x16' in it.seen && !('3x17' in it.seen)); assert.equal(it.list, 'watching'); assert.equal(it.mal[1], 11); assert.equal(it.rating, 9); assert.deepEqual(x.missed, []);
 });
-test('a season named without a number is placed by its year, or reported', async () => {
+test('a season named without a number is placed by its year, or kept by itself', async () => {
   const ids = { tvdb: '300' }; let o = await go({ anime: [an('Blade District: Red Light Arc', 2021, 'completed', 11, 11, { ids }), an('Blade District', 2019, 'completed', 26, 26, { ids })] });
   assert.equal(count(o.s.items.tv3, 2), 11); assert.equal(count(o.s.items.tv3, 1), 26); assert.equal(count(o.s.items.tv3, 3), 0);
-  o = await go({ anime: [an('Blade District: Lost Arc', 2022, 'completed', 7, 7, { ids })] }); assert.equal(Object.keys(o.s.items.tv3.seen).length, 0); assert.match(o.x.missed[0], /Lost Arc: season not certain/);
+  o = await go({ anime: [an('Blade District: Lost Arc', 2022, 'completed', 7, 7, { ids })] }); const own = Object.values(o.s.items).find(i => i.own); assert.equal(Object.keys(o.s.items.tv3 ? o.s.items.tv3.seen : {}).length, 0); assert.deepEqual([own.title, own.list, Object.keys(own.seen).length], ['Blade District: Lost Arc', 'done', 7]);
 });
 test('long runs numbered straight through, and per-episode season numbers', async () => {
   let o = await go({ anime: [an('Long Voyage', 1999, 'watching', 35, 50, { ids: { tvdb: '200' }, x: { seasons: [{ number: 1, episodes: Array.from({ length: 35 }, (_, i) => ({ number: i + 1, watched_at: '2023-01-02T10:00:00Z' })) }] } })] });
@@ -32,11 +33,32 @@ test('long runs numbered straight through, and per-episode season numbers', asyn
   o = await go({ anime: [an('Odd Name', 2019, 'watching', 1, 10, { ids: { tvdb: '100' }, x: { mapped_tvdb_seasons: [3], seasons: [{ number: 1, episodes: [{ number: 1, watched_at: '2023-01-02T10:00:00Z', tvdb: { season: 3, episode: 13 } }] }] } })] });
   assert.deepEqual(Object.keys(o.s.items.tv1.seen), ['3x13']);
 });
-test('specials never mark the main series', async () => { const { s, x } = await go({ anime: [an('Titan Wall: Lost Girls', 2017, 'completed', 3, 3, { ids: { tvdb: '100' }, x: { anime_type: 'ova' } })] }); assert.equal(Object.keys(s.items).length, 0); assert.equal(x.missed[0], 'Titan Wall: Lost Girls'); });
+test('specials never mark the main series', async () => { const { s, x } = await go({ anime: [an('Titan Wall: Lost Girls', 2017, 'completed', 3, 3, { ids: { tvdb: '100' }, x: { anime_type: 'ova' } })] }); assert.ok(!s.items.tv1); assert.deepEqual(x.own, ['Titan Wall: Lost Girls']); assert.equal(Object.keys(Object.values(s.items)[0].seen).length, 3); });
 test('shows keep Simkl\'s list, and a second import adds nothing', async () => {
   const j = { shows: [{ status: 'completed', watched_episodes_count: 12, total_episodes_count: 12, last_watched_at: '2024-05-01T10:00:00Z', show: { title: 'Plain Show', year: 2020, ids: { tvdb: '400' } } }] }, { s, x } = await go(j);
   assert.equal(x.watches, 12); assert.equal(s.items.tv4.list, 'done'); assert.equal(s.items.tv4.seen['2x6'], Date.UTC(2024, 4, 1, 10)); assert.equal(s.items.tv4.seen['1x1'], 0);
   assert.equal((await go(j, fake(), s)).x.watches, 0); assert.deepEqual((await go(j, fake({ down: true }))).x.failed, ['Plain Show']);
+});
+test('the season map places entries that name no show, no season and share a title', async () => {
+  const xml = `<anime-list><anime anidbid="7" tvdbid="100" defaulttvdbseason="1" episodeoffset=""><name>Titan no Kabe</name></anime><anime anidbid="8" tvdbid="100" defaulttvdbseason="3" episodeoffset="12" tmdbtv=""><name>x</name></anime><anime anidbid="9" tvdbid="200" defaulttvdbseason="a" episodeoffset="30"><name>y</name><mapping-list><mapping anidbseason="1" tvdbseason="9" start="1" end="20" offset="0"/></mapping-list></anime><anime anidbid="10" tvdbid="100" defaulttvdbseason="0" episodeoffset=""><name>z</name></anime></anime-list>`;
+  assert.deepEqual(imp.animeLink(xml, 8).place(2), [3, 14]); assert.equal(imp.firstName(xml, 100), 'Titan no Kabe'); assert.ok(imp.animeLink(xml, 10).special); assert.equal(imp.animeLink(xml, 1), null);
+  const { s } = await go({ anime: [an('Titan Wall', 2019, 'completed', 10, 10, { ids: { anidb: '8' } }), an('Long Voyage', 2001, 'plantowatch', 5, 20, { ids: { anidb: '9' } }), an('Titan Wall OAD', 2014, 'completed', 2, 2, { ids: { anidb: '10' } })] }, fake({ xml }));
+  assert.equal(count(s.items.tv1, 3), 10); assert.ok('3x22' in s.items.tv1.seen); assert.equal(Object.keys(s.items.tv1.seen).length, 10); assert.equal(s.items.tv1.list, 'done');
+  assert.equal(count(s.items.tv2, 3), 5); assert.equal(s.items.tv2.list, 'plan'); assert.equal(Object.values(s.items).filter(i => i.own).length, 1);
+});
+test('where the catalogues split seasons differently, the year decides and entries count on from each other', async () => {
+  const xml = `<anime-list><anime anidbid="1" tvdbid="300" defaulttvdbseason="1" episodeoffset=""><name>a</name></anime><anime anidbid="2" tvdbid="300" defaulttvdbseason="2" episodeoffset=""><name>b</name></anime><anime anidbid="3" tvdbid="300" defaulttvdbseason="3" episodeoffset=""><name>c</name></anime></anime-list>`;
+  const { s } = await go({ anime: [an('Blade District: Red Light Arc', 2021, 'completed', 6, 6, { ids: { anidb: '3' } }), an('Blade District: Train Arc', 2021, 'plantowatch', 0, 5, { ids: { anidb: '2' } }), an('Blade District', 2019, 'completed', 26, 26, { ids: { anidb: '1' } })] }, fake({ xml }));
+  const it = s.items.tv3; assert.ok(!('2x5' in it.seen) && '2x6' in it.seen && '2x11' in it.seen); assert.equal(count(it, 2), 6); assert.equal(count(it, 3), 0);
+});
+test('shows: seasons split differently, and shows no catalogue has', async () => {
+  const sh = (title, year, n, o) => ({ status: 'dropped', watched_episodes_count: n, total_episodes_count: 12, show: { title, year, ids: { simkl: ++sid, ...o } }, seasons: [{ number: 1, episodes: Array.from({ length: n }, (_, i) => ({ number: i + 1, watched_at: '2024-01-01T00:00:00Z' })) }] });
+  const { s, x } = await go({ shows: [sh('Plain Show', 2020, 9, { tvdb: '400' }), sh('Nobody Knows It', 2018, 4, {})] });
+  assert.equal(count(s.items.tv4, 1), 6); assert.equal(count(s.items.tv4, 2), 3); const own = Object.values(s.items).find(i => i.own); assert.deepEqual([own.kind, own.list, Object.keys(own.seen).length, x.missed.length], ['tv', 'dropped', 4, 0]);
+});
+test('lists: favourites become favourites, other lists are kept', async () => {
+  const read = (type, name) => imp.readJSON(JSON.stringify({ name, type, media_type: 'anime', items: [{ title: 'Titan Wall', year: 2013, ids: { simkl: 5, tvdb: '100' } }] }), 'list.json').recs, s = core.newState();
+  await imp.runImport(s, [...read('favorite', 'Fav'), ...read('custom', 'Best walls')], fake(), () => { }); assert.equal(s.items.tv1.fav, true); assert.equal(s.items.tv1.list, 'plan'); assert.deepEqual(Object.values(s.lists).map(l => [l.name, l.items]), [['Best walls', ['tv1']]]);
 });
 test('exporter: asks for approval, saves a file the importer reads, forgets the permission', () => {
   const store = {}, logs = [], saved = [], asked = []; let ok = false, big = true;
