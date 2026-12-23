@@ -134,22 +134,24 @@ function malUpdate(b) {
 }
 
 /* ---------- iPhone notifications (Web Push: RFC 8291 and 8292). Apps Script has no built-in for this, so the maths is here. ---------- */
-var P = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffn, Q = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
-var G = [0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296n, 0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5n];
-function mod(a, m) { a %= m; return a < 0n ? a + m : a; }
-function inv(a, m) { var r0 = m, r1 = mod(a, m), t0 = 0n, t1 = 1n; while (r1) { var q = r0 / r1, r = r0 - q * r1; r0 = r1; r1 = r; var t = t0 - q * t1; t0 = t1; t1 = t; } return mod(t0, m); }
-function dbl(p) { if (!p[2]) return p; var X = p[0], Y = p[1], Z = p[2], d = mod(Z * Z, P), g = mod(Y * Y, P), b = mod(X * g, P), a = mod(3n * (X - d) * (X + d), P), x = mod(a * a - 8n * b, P); return [x, mod(a * (4n * b - x) - 8n * g * g, P), mod((Y + Z) * (Y + Z) - g - d, P)]; }
+// Google's script editor cannot save BigInt literals, so the big numbers are made with BigInt().
+var N0 = BigInt(0), N1 = BigInt(1), N2 = BigInt(2), N3 = BigInt(3), N4 = BigInt(4), N8 = BigInt(8), N120 = BigInt(120), N127 = BigInt(127), N225 = BigInt(225), N255 = BigInt(255);
+var P = BigInt('0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff'), Q = BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551');
+var G = [BigInt('0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296'), BigInt('0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5')];
+function mod(a, m) { a %= m; return a < N0 ? a + m : a; }
+function inv(a, m) { var r0 = m, r1 = mod(a, m), t0 = N0, t1 = N1; while (r1) { var q = r0 / r1, r = r0 - q * r1; r0 = r1; r1 = r; var t = t0 - q * t1; t0 = t1; t1 = t; } return mod(t0, m); }
+function dbl(p) { if (!p[2]) return p; var X = p[0], Y = p[1], Z = p[2], d = mod(Z * Z, P), g = mod(Y * Y, P), b = mod(X * g, P), a = mod(N3 * (X - d) * (X + d), P), x = mod(a * a - N8 * b, P); return [x, mod(a * (N4 * b - x) - N8 * g * g, P), mod((Y + Z) * (Y + Z) - g - d, P)]; }
 function add(p, q) {
   if (!p[2]) return q; if (!q[2]) return p;
   var a = mod(p[2] * p[2], P), b = mod(q[2] * q[2], P), u = mod(p[0] * b, P), v = mod(q[0] * a, P), s = mod(p[1] * q[2] * b, P), t = mod(q[1] * p[2] * a, P);
-  if (u === v) return s === t ? dbl(p) : [0n, 1n, 0n];
-  var h = mod(v - u, P), r = mod(t - s, P), h2 = mod(h * h, P), h3 = mod(h * h2, P), w = mod(u * h2, P), x = mod(r * r - h3 - 2n * w, P);
+  if (u === v) return s === t ? dbl(p) : [N0, N1, N0];
+  var h = mod(v - u, P), r = mod(t - s, P), h2 = mod(h * h, P), h3 = mod(h * h2, P), w = mod(u * h2, P), x = mod(r * r - h3 - N2 * w, P);
   return [x, mod(r * (w - x) - s * h3, P), mod(h * p[2] * q[2], P)];
 }
-function mul(k, pt) { var r = [0n, 1n, 0n], a = [pt[0], pt[1], 1n]; for (; k; k >>= 1n) { if (k & 1n) r = add(r, a); a = dbl(a); } var z = inv(r[2], P), z2 = mod(z * z, P); return [mod(r[0] * z2, P), mod(r[1] * z2 * z, P)]; }
-function onCurve(p) { return p[0] < P && p[1] < P && mod(p[1] * p[1] - p[0] * p[0] * p[0] + 3n * p[0], P) === 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604bn; }
-function toBytes(n, len) { var o = []; for (var i = 0; i < len; i++) { o.unshift(Number(n & 255n)); n >>= 8n; } return o; }
-function toNum(b) { return b.reduce(function (a, x) { return a << 8n | BigInt(x); }, 0n); }
+function mul(k, pt) { var r = [N0, N1, N0], a = [pt[0], pt[1], N1]; for (; k; k >>= N1) { if (k & N1) r = add(r, a); a = dbl(a); } var z = inv(r[2], P), z2 = mod(z * z, P); return [mod(r[0] * z2, P), mod(r[1] * z2 * z, P)]; }
+function onCurve(p) { return p[0] < P && p[1] < P && mod(p[1] * p[1] - p[0] * p[0] * p[0] + N3 * p[0], P) === BigInt('0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b'); }
+function toBytes(n, len) { var o = []; for (var i = 0; i < len; i++) { o.unshift(Number(n & N255)); n >>= N8; } return o; }
+function toNum(b) { return b.reduce(function (a, x) { return a << N8 | BigInt(x); }, N0); }
 function unsign(b) { return Array.prototype.map.call(b, function (x) { return x & 255; }); }
 function sign8(b) { return b.map(function (x) { return x > 127 ? x - 256 : x; }); }
 function utf8(s) { return unsign(Utilities.newBlob(s).getBytes()); }
@@ -158,7 +160,7 @@ function unb64u(s) { return unsign(Utilities.base64DecodeWebSafe(s + '==='.slice
 function hmac(key, data) { return unsign(Utilities.computeHmacSha256Signature(sign8(data), sign8(key))); }
 function sha(b) { return unsign(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, sign8(b))); }
 function random32() { return sha(utf8(Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid())); }
-function newKey() { var d = mod(toNum(random32()), Q - 1n) + 1n; return { d: d, pub: point(mul(d, G)) }; }
+function newKey() { var d = mod(toNum(random32()), Q - N1) + N1; return { d: d, pub: point(mul(d, G)) }; }
 function point(p) { return [4].concat(toBytes(p[0], 32), toBytes(p[1], 32)); }
 
 function pushKeys() {
@@ -167,7 +169,7 @@ function pushKeys() {
 }
 function ecdsa(d, msg) {
   var e = toNum(sha(msg)), k, r, s;
-  do { k = mod(toNum(hmac(toBytes(d, 32), msg.concat(random32()))), Q - 1n) + 1n; r = mod(mul(k, G)[0], Q); s = mod(inv(k, Q) * (e + r * d), Q); } while (!r || !s);
+  do { k = mod(toNum(hmac(toBytes(d, 32), msg.concat(random32()))), Q - N1) + N1; r = mod(mul(k, G)[0], Q); s = mod(inv(k, Q) * (e + r * d), Q); } while (!r || !s);
   return toBytes(r, 32).concat(toBytes(s, 32));
 }
 function vapid(origin) { // Apple asks for the same signed pass to be reused, not made anew each time
@@ -190,9 +192,9 @@ function aes(w, b) {
   return s;
 }
 function gcm(key, iv, data) {
-  var w = expand(key), H = toNum(aes(w, toBytes(0n, 16))), ctr = function (n) { return aes(w, iv.concat(toBytes(BigInt(n), 4))); }, out = [];
+  var w = expand(key), H = toNum(aes(w, toBytes(N0, 16))), ctr = function (n) { return aes(w, iv.concat(toBytes(BigInt(n), 4))); }, out = [];
   for (var i = 0; i < data.length; i += 16) { var k = ctr(2 + i / 16); data.slice(i, i + 16).forEach(function (x, j) { out.push(x ^ k[j]); }); }
-  var y = 0n, step = function (b) { while (b.length < 16) b.push(0); var x = y ^ toNum(b), v = H, z = 0n; for (var i = 127n; i >= 0n; i--) { if (x >> i & 1n) z ^= v; v = v & 1n ? v >> 1n ^ (0xe1n << 120n) : v >> 1n; } y = z; };
+  var y = N0, step = function (b) { while (b.length < 16) b.push(0); var x = y ^ toNum(b), v = H, z = N0; for (var i = N127; i >= N0; i--) { if (x >> i & N1) z ^= v; v = v & N1 ? v >> N1 ^ (N225 << N120) : v >> N1; } y = z; };
   for (i = 0; i < out.length; i += 16) step(out.slice(i, i + 16));
   step(toBytes(BigInt(out.length * 8), 16)); return out.concat(toBytes(y ^ toNum(ctr(1)), 16));
 }

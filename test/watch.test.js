@@ -81,3 +81,5 @@ test('sequels are found and announced with the app closed', async () => {
   const x = google(), ph = await phone(), parts = [M(1, 'A', '2010-01-01', 9), M(4, 'A4', day(NOW + 90 * D), 9)]; x.G.world = world({ movies: { 1: parts[0], 4: parts[1] }, sets: { 9: parts } }); x.post('push', { rev: 0, state: lib([mv(1, 'A', '2010-01-01', 9), 'done']), cfg: { tmdb: 'tmdbkey', country: 'IN' } }); x.post('pushSave', { sub: ph.sub }); x.g.tick();
   assert.equal(x.post('pull').state.items.mv4.list, 'plan'); assert.equal((await ph.open(x.sent[0].o.payload)).body, 'A4, the sequel to A'); assert.ok(!x.files.f.includes('tmdbkey')); const asked = x.G.world.asked.length; x.G.t += 3e5; x.g.tick(); assert.equal(x.G.world.asked.length, asked); assert.ok(x.G.sleeps < 6e4);
 });
+
+test('the helper avoids syntax that Google cannot save', () => { const s = fs.readFileSync(__dirname + '/../dist/google-helper.txt', 'utf8'); assert.doesNotMatch(s, /\b(0x[0-9a-f]+|\d+)n\b/i); });
