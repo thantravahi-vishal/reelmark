@@ -367,9 +367,11 @@ async function malSync() {
 }
 async function doImport(recs) {
   dialog(h`<h2>Importing</h2><p id="ip">Starting…</p><div class="meter" style="height:12px"><i id="ib" style="width:0"></i></div><p style="margin-top:12px"><small>Keep the app open. A big library can take several minutes, because the title service limits how fast it can be asked.</small></p>`);
+  let lock; try { lock = await navigator.wakeLock.request('screen'); } catch (e) { } // keeps the screen on where the phone allows it
   const r = await runImport(S, recs, Api, (i, n, t) => { if ($('#ib')) { $('#ib').style.width = i / n * 100 + '%'; $('#ip').textContent = i + ' of ' + n + (t ? ': ' + t : ''); } if (i % 25 === 0) save(); });
+  if (lock) lock.release().catch(() => { });
   save(); render();
-  dialog(h`<h2>Import finished</h2><p>${plural(r.titles, 'title')} and ${plural(r.watches, 'viewing')} added.</p>${r.needKey ? h`<p>Movies were left out because there is no TMDB key yet. Add it in Setup, then import the same file again. Nothing will be doubled.</p>` : ''}${r.missed.length ? h`<details><summary>${plural(r.missed.length, 'entry').replace('entrys', 'entries')} not matched</summary><ul>${[...new Set(r.missed)].slice(0, 200).map(x => h`<li>${x}</li>`)}</ul></details>` : ''}<div class="row end"><button class="btn" data-do="close">Done</button></div>`);
+  dialog(h`<h2>Import finished</h2><p>${plural(r.titles, 'title')} and ${plural(r.watches, 'viewing')} added.</p>${r.needKey ? h`<p>Movies were left out because there is no TMDB key yet. Add it in Setup, then import the same file again. Nothing will be doubled.</p>` : ''}${r.failed.length ? h`<p><b>${plural(r.failed.length, 'title')} could not be looked up</b> because the connection dropped or the service was busy. Import the same file again to finish. Nothing will be doubled.</p>` : ''}${r.missed.length ? h`<details><summary>${plural(r.missed.length, 'entry').replace('entrys', 'entries')} not matched</summary><ul>${[...new Set(r.missed)].slice(0, 200).map(x => h`<li>${x}</li>`)}</ul></details>` : ''}<div class="row end"><button class="btn" data-do="close">Done</button></div>`);
 }
 $('#file').addEventListener('change', async e => {
   const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;

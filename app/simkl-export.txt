@@ -1,0 +1,70 @@
+/* ============================================================
+   SIMKL EXPORT: saves your own Simkl library as one file in your Google Drive.
+   It uses Simkl's official API with read-only permission. It changes nothing on Simkl and sends your data nowhere else.
+   1. Paste your Simkl Client ID between the quotes below, then save.
+   2. Choose exportSimkl above and press Run. The log shows a link. Open it and approve.
+   3. Press Run again. The log says where the file is.
+   ============================================================ */
+var SIMKL_CLIENT_ID = '';
+
+function exportSimkl() {
+  var id = SIMKL_CLIENT_ID.trim(), store = PropertiesService.getScriptProperties();
+  if (!id) { console.log('First paste your Simkl Client ID between the quotes near the top, and save.'); return; }
+  var token = store.getProperty('token');
+  if (!token) {
+    var code = store.getProperty('device');
+    if (code) {
+      var t = simklPost('/oauth2/token', { grant_type: 'urn:ietf:params:oauth:grant-type:device_code', client_id: id, device_code: code });
+      if (t.access_token) { token = t.access_token; store.setProperty('token', token); store.deleteProperty('device'); }
+      else if (t.error === 'authorization_pending' || t.error === 'slow_down') { console.log('Simkl has not seen your approval yet. Open this link, approve, wait ten seconds, then press Run again:\n' + store.getProperty('link')); return; }
+      else store.deleteProperty('device'); // expired or refused: ask for a new code below
+    }
+    if (!token) {
+      var d = simklPost('/oauth2/device', { client_id: id, scope: 'media:read' });
+      if (!d.device_code) { console.log('Simkl did not accept the Client ID. It answered: ' + (d.error_description || d.error || 'nothing') + '\nCheck that you copied the Client ID, not the secret.'); return; }
+      var link = d.verification_uri_complete || d.verification_uri;
+      store.setProperties({ device: d.device_code, link: link });
+      console.log('Open this link within 15 minutes and approve:\n' + link + '\nIf it asks for a code, type ' + d.user_code + '\nThen come back and press Run again.'); return;
+    }
+  }
+  var all = {}, parts = ['shows', 'movies', 'anime'];
+  for (var i = 0; i < parts.length; i++) {
+    var got = simklList(parts[i], id, token);
+    if (got === null) { store.deleteProperty('token'); console.log('The approval has run out. Press Run again to get a new link.'); return; }
+    all[parts[i]] = got;
+  }
+  var file = DriveApp.createFile('simkl-library.json', JSON.stringify(all), 'application/json');
+  store.deleteAllProperties(); // the permission is not kept
+  console.log('Done: ' + all.shows.length + ' shows, ' + all.movies.length + ' movies and ' + all.anime.length + ' anime entries.\nSaved in your Google Drive as simkl-library.json:\n' + file.getUrl());
+}
+
+function simklPost(path, form) {
+  var r = UrlFetchApp.fetch('https://api.simkl.com' + path, { method: 'post', payload: form, muteHttpExceptions: true });
+  try { return JSON.parse(r.getContentText()); } catch (e) { return { error: 'error ' + r.getResponseCode() }; }
+}
+
+// Asks for one kind in one go. If Simkl says that is too much, asks list by list.
+function simklList(kind, id, token) {
+  var one = simklGet(kind, id, token); if (one !== 'too big') return one;
+  var out = [], lists = ['watching', 'plantowatch', 'hold', 'completed', 'dropped'];
+  for (var i = 0; i < lists.length; i++) {
+    var part = simklGet(kind + '/' + lists[i], id, token); if (part === null) return null;
+    if (part === 'too big') throw new Error('Your ' + lists[i] + ' list of ' + kind + ' is too big for Simkl to send. Nothing was saved.');
+    out = out.concat(part);
+  }
+  return out;
+}
+function simklGet(path, id, token) {
+  var kind = path.split('/')[0], q = { client_id: id, 'app-name': 'personal-library-export', 'app-version': '1.0', memos: 'yes' };
+  q.extended = kind === 'anime' ? 'full_anime_seasons' : 'full';
+  if (kind !== 'movies') { q.episode_watched_at = 'yes'; q.include_all_episodes = 'original'; }
+  var url = 'https://api.simkl.com/sync/all-items/' + path + '?' + Object.keys(q).map(function (k) { return k + '=' + encodeURIComponent(q[k]); }).join('&');
+  for (var n = 0; ; n++) {
+    var r = UrlFetchApp.fetch(url, { headers: { Authorization: 'Bearer ' + token }, muteHttpExceptions: true }), c = r.getResponseCode(), text = r.getContentText();
+    if (c === 200) return ((text && JSON.parse(text)) || {})[kind] || [];
+    if (c === 401) return null;
+    if (c === 400 && /max_items|too many/i.test(text)) return 'too big';
+    if ((c === 429 || c >= 500) && n < 3) { Utilities.sleep(3000 * (n + 1)); continue; }
+    throw new Error('Simkl answered with error ' + c + ': ' + text.slice(0, 200));
+  }
+}

@@ -58,8 +58,14 @@ function readJSON(text, name) {
   const seasons = (base, list) => (list || []).forEach(s => (s.episodes || []).forEach(e => out.push({ ...base, s: s.number, e: e.number, at: parseWhen(e.watched_at || e.last_watched_at) })));
   if (!Array.isArray(j) && (j.shows || j.movies || j.anime)) { // Simkl backup
     for (const [part, type] of [['shows', 'show'], ['anime', 'anime'], ['movies', 'movie']]) (j[part] || []).forEach(x => {
-      const o = x.show || x.movie || x.anime || x, film = type === 'movie' || x.anime_type === 'movie', b = { type: film ? 'movie' : type, title: o.title, year: o.year, ids: ids(o.ids || {}) }, l = { watching: 'watching', plantowatch: 'plan', hold: 'hold', completed: 'done', dropped: 'dropped', notinteresting: 'dropped' }[x.status] || '';
-      out.push({ ...b, list: l, rating: n0(x.user_rating), at: film && l === 'done' ? parseWhen(x.last_watched_at) : 0, count: x.seasons ? 0 : n0(x.watched_episodes_count), memo: x.memo && x.memo.text }); seasons(b, x.seasons);
+      const o = x.show || x.movie || x.anime || x, film = type === 'movie' || x.anime_type === 'movie', l = { watching: 'watching', plantowatch: 'plan', hold: 'hold', completed: 'done', dropped: 'dropped', notinteresting: 'dropped' }[x.status] || '';
+      const b = { type: film ? 'movie' : type, title: o.title, year: o.year, ids: ids(o.ids || {}) }, last = parseWhen(x.last_watched_at), count = n0(x.watched_episodes_count), total = n0(x.total_episodes_count);
+      if (type === 'anime' && !film) { // Simkl lists every anime season as a title of its own; runImport puts them back together.
+        const z = seasonOf(o.title), pt = String(o.title).match(/\b(?:part|cour)\s*(\d)\b|\b(\d)(?:st|nd|rd|th)\s+(?:part|cour)\b/i);
+        b.title = z.base; b.part = { name: o.title, hint: z.season, year: n0(o.year), total, map: (x.mapped_tvdb_seasons || []).map(Number), half: pt ? +(pt[1] || pt[2]) : 1, extra: /ova|special|music/i.test(x.anime_type || '') };
+      }
+      out.push({ ...b, list: l, rating: n0(x.user_rating), at: film && l === 'done' ? last : 0, count: film ? 0 : count, last, whole: !film && l === 'done' && (!count || count >= total - n0(x.not_aired_episodes_count)), listed: count > 0 && (x.seasons || []).reduce((n, s) => n + (s.episodes || []).length, 0) >= count, memo: x.memo && x.memo.text });
+      if (!film) (x.seasons || []).forEach(s => (s.episodes || []).forEach(e => out.push({ ...b, s: s.number, e: e.number, tv: e.tvdb, at: parseWhen(e.watched_at) })));
     });
     return { from: 'Simkl', recs: out };
   }
@@ -121,15 +127,34 @@ async function readFile(file) {
   return out;
 }
 
+/* The episodes one Simkl anime entry stands for, in order, or null when that cannot be told safely. */
+function animeSpan(it, p, alone) {
+  const nums = [...new Set(it.eps.map(e => e.s))], of = n => it.eps.filter(e => e.s === n), yr = e => e.at ? new Date(e.at).getUTCFullYear() : 0; let l = [];
+  const mapped = p.map.filter(n => nums.includes(n));
+  if (mapped.length) l = it.eps.filter(e => mapped.includes(e.s));
+  else if (p.hint > 1) l = of(p.hint);
+  else if (alone && p.total > of(nums[0]).length && p.year <= yr(it.eps[0] || {})) return it.eps; // one long run, numbered straight through
+  else if (p.year && it.eps[0] && p.year > yr(it.eps[0])) {
+    const c = nums.filter(n => yr(of(n)[0]) === p.year), fit = c.filter(n => of(n).length === p.total); l = c.length === 1 ? of(c[0]) : fit.length === 1 ? of(fit[0]) : [];
+  } else l = of(nums[0]);
+  if (!l.length) return null;
+  if (p.total && p.total < l.length) {
+    const from = p.half > 1 ? l.length - p.total : p.year > yr(l[0]) ? l.findIndex(e => yr(e) >= p.year) : 0;
+    if (from < 0) return null; l = l.slice(from, from + p.total);
+  }
+  return l;
+}
+
 /* Finds each title once, then writes its watches. tell(done, total, title) reports progress. */
 async function runImport(state, recs, api, tell) {
-  const groups = new Map(), res = { titles: 0, watches: 0, missed: [] }, now = Date.now();
-  recs.forEach(r => { const k = (r.type === 'movie' ? 'm' : 's') + '|' + plainTitle(r.title) + (r.type === 'movie' ? '|' + (r.year || '') : ''); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
+  const groups = new Map(), res = { titles: 0, watches: 0, missed: [], failed: [] }, now = Date.now();
+  recs.forEach(r => { const k = r.part && r.part.extra ? 'x|' + plainTitle(r.part.name) : r.part && r.ids.tvdb ? 't|' + r.ids.tvdb : (r.type === 'movie' ? 'm' : 's') + '|' + plainTitle(r.title) + (r.type === 'movie' ? '|' + (r.year || '') : ''); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
   // A film listed without a year in one file and with it in another is one film.
   let i = 0;
   for (const list of groups.values()) {
-    const r = list[0], film = r.type === 'movie'; tell(i++, groups.size, r.title);
-    const q = { type: film ? 'movie' : 'episode', title: r.title, year: r.year, ids: (list.find(x => x.ids && (x.ids.imdb || x.ids.tvdb || x.ids.tmdb)) || r).ids };
+    let r = list[0]; const film = r.type === 'movie', extra = r.part && r.part.extra; tell(i++, groups.size, r.title);
+    if (r.part) r = extra ? { ...r, title: r.part.name, ids: {} } : list.reduce((a, b) => (b.year || 9999) < (a.year || 9999) ? b : a);
+    const q = { type: film ? 'movie' : 'episode', title: r.title, year: r.year, ids: extra ? {} : (list.find(x => x.ids && (x.ids.imdb || x.ids.tvdb || x.ids.tmdb)) || r).ids };
     let it = findItem(state, q);
     try {
       if (!it) {
@@ -137,28 +162,42 @@ async function runImport(state, recs, api, tell) {
         if (film && q.ids && q.ids.tmdb) hit = { id: 'mv' + q.ids.tmdb };
         else if (q.ids && q.ids.imdb) hit = await api.fromUrl(q.ids.imdb);
         if (hit && (hit.kind || 'movie') === 'movie' !== film) hit = null;
+        if (!hit && !film && q.ids && q.ids.tvdb) hit = await api.fromUrl('https://thetvdb.com/?id=' + q.ids.tvdb);
         if (!hit) {
           const found = (await api.search(r.title, film ? 'movie' : '')).filter(x => isMovie(x) === film);
-          hit = found.find(x => plainTitle(x.title) === plainTitle(r.title) && (!r.year || Math.abs(x.year - r.year) <= 1)) || found.find(x => r.year && x.year === r.year) || (r.year ? null : found[0]);
+          hit = found.find(x => plainTitle(x.title) === plainTitle(r.title) && (!r.year || Math.abs(x.year - r.year) <= 1 || (r.part && !extra && x.year < r.year)));
+          if (!hit && r.part && !extra && r.ids.mal) { const m = await api.fromUrl('https://myanimelist.net/anime/' + r.ids.mal); if (m && !isMovie(m) && (!r.year || m.year <= r.year + 1)) hit = m; }
+          if (!hit && !extra) hit = found.find(x => r.year && x.year === r.year) || (r.year ? null : found[0]);
         }
-        if (!hit) { res.missed.push(r.title); continue; }
+        if (!hit) { res.missed.push(r.part ? r.part.name : r.title); continue; }
         it = await api.get(hit.id); const old = state.items[it.id]; if (old) it = old; else { it.added = now; it.seen = {}; }
       }
-    } catch (e) { if (e.needKey) { res.needKey = true; } res.missed.push(r.title); continue; }
+    } catch (e) { if (e.needKey) { res.needKey = true; res.missed.push(r.title); } else res.failed.push(r.title); continue; }
     state.items[it.id] = it; delete state.deleted[it.id]; it.seen = it.seen || {}; res.titles++;
     const put = (k, t) => { if (!(k in it.seen)) { it.seen[k] = t || 0; res.watches++; } else if (!it.seen[k] && t) it.seen[k] = t; };
-    let want = '';
+    let want = ''; const spans = new Map(), alone = new Set(list.filter(x => x.part).map(x => x.part.name)).size === 1;
+    const span = x => { if (!spans.has(x.part.name)) { const l = extra ? it.eps : animeSpan(it, x.part, alone); spans.set(x.part.name, l); if (!l && (x.count || x.e != null || x.list === 'done')) res.missed.push(x.part.name + ': season not certain'); } return spans.get(x.part.name); };
+    const lists = new Set(list.filter(x => x.e == null && x.list).map(x => x.list));
     for (const x of list) {
       if (x.rating) it.rating = Math.max(1, Math.min(10, x.rating)); if (x.fav) it.fav = true; if (x.memo) it.memo = x.memo; if (x.list) want = x.list;
-      if (x.ids && x.ids.mal) (it.mal = it.mal || {})[x.season || 1] = x.ids.mal;
+      if (x.ids && x.ids.mal && !x.part) (it.mal = it.mal || {})[x.season || 1] = x.ids.mal;
       if (film) { if (x.list === 'done' || (x.at && x.list !== 'plan')) { if (x.rewatch && 'm' in it.seen && x.at && it.seen.m !== x.at) (it.rewatches = it.rewatches || []).push({ start: x.at, end: x.at, seen: { m: x.at } }); else put('m', x.at); } continue; }
+      if (x.part) {
+        const l = span(x); if (!l) continue; const s = l[0] && l[0].s; if (x.ids.mal && s && !extra) { it.mal = it.mal || {}; if (!it.mal[s]) it.mal[s] = x.ids.mal; }
+        if (x.e != null) { const t = !extra && x.tv && it.eps.find(e => e.s === x.tv.season && e.n === x.tv.episode), e = t || l[x.e - 1]; if (e) put(epKey(e), x.at); }
+        else { const aired = l.filter(e => epTime(e) <= now), got = x.whole ? aired : x.listed ? [] : aired.slice(0, x.count); got.forEach((e, n) => put(epKey(e), n === got.length - 1 && !x.listed ? x.last : 0)); }
+        continue;
+      }
       if (x.epName) { const e = it.eps.find(e => plainTitle(e.name) === plainTitle(x.epName)) || it.eps.find(e => e.s === x.s && +((x.epName.match(/^(?:episode|chapter)\s+(\d+)$/i) || [])[1]) === e.n); if (e) put(epKey(e), x.at); else res.missed.push(r.title + ': ' + x.epName); }
       else if (x.e != null) { if (it.eps.some(e => e.s === x.s && e.n === x.e)) put(x.s + 'x' + x.e, x.at); }
+      else if (x.whole) { const l = airedEps(it, now); l.forEach((e, n) => put(epKey(e), n === l.length - 1 && !x.listed ? x.last : 0)); }
+      else if (x.listed) continue;
       else if (x.count) { const from = it.eps.filter(e => !x.season || x.season === 1 && x.count > it.eps.filter(e => e.s === 1).length ? true : e.s === x.season); from.slice(0, x.count).forEach(e => put(epKey(e), x.at)); }
       else if (x.list === 'done') airedEps(it, now).forEach(e => put(epKey(e), 0));
     }
+    if (lists.size > 1 && !film) want = ['watching', 'hold', 'done', 'plan', 'dropped'].find(l => lists.has(l));
     const any = Object.keys(it.seen).length;
-    it.list = film ? (any ? 'done' : want || 'plan') : ['hold', 'dropped'].includes(want) ? want : any ? (isCaughtUp(it, now) && it.ended ? 'done' : 'watching') : want === 'done' ? 'done' : want || 'plan';
+    it.list = film ? (any ? 'done' : want || 'plan') : ['hold', 'dropped'].includes(want) ? want : any ? (isCaughtUp(it, now) && (it.ended || want === 'done') ? 'done' : 'watching') : want === 'done' ? 'done' : want || 'plan';
     touch(it, now);
   }
   tell(groups.size, groups.size, ''); return res;
