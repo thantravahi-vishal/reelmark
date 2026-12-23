@@ -113,14 +113,32 @@ function mayWait(ms) { var d = localDay(Date.now()), w = JSON.parse(props().getP
 // Counts from the last time you were told, so something that came out moments ago is not skipped when the app saves.
 function setNext(s) { var n = nextOut(s, +(props().getProperty('toldUntil') || Date.now())); props().setProperty('nextOut', n === Infinity ? '0' : String(n)); }
 function tellNew() {
-  var list = locked(function () { // choose and record under the lock, so two runs never tell you twice
+  var mail = [], list = locked(function () { // choose and record under the lock, so two runs never tell you twice
     var s = readLibrary(); if (!s) return [];
     var now = Date.now(), since = Math.max(+(props().getProperty('since') || now), now - DAY), told = JSON.parse(props().getProperty('told') || '[]');
     var l = newlyOut(s, since, now).map(function (n) { n.keys = n.keys.filter(function (k) { return told.indexOf(k) < 0; }); return n; }).filter(function (n) { return n.keys.length; });
-    told = told.concat.apply(told, l.map(function (n) { return n.keys; })).slice(-450); props().setProperties({ told: JSON.stringify(told), toldUntil: String(now) }); setNext(s); return l;
+    told = told.concat.apply(told, l.map(function (n) { return n.keys; })).slice(-450); props().setProperties({ told: JSON.stringify(told), toldUntil: String(now) }); setNext(s);
+    var lang = s.settings.titleLang, anime = s.settings.animeEmail === false ? [] : l.filter(function (n) { return (s.items[n.id] || {}).kind === 'anime'; });
+    mail = anime.map(function (n) { var i = s.items[n.id]; return { id: n.id, title: titleOf(i, lang), body: n.body, img: i.img, network: i.network }; });
+    return l;
   });
+  if (mail.length) try { animeMail(mail); } catch (e) { console.warn('Email problem: ' + (e.message || e)); } // an email that fails must not stop the notifications
   if (list.length > 6) { var rest = list.slice(5); list = list.slice(0, 5).concat([{ id: '', title: rest.length + ' more titles are out', body: rest.map(function (n) { return n.title; }).join(', ').slice(0, 300) }]); }
   list.forEach(function (n) { notify({ id: n.id, title: n.title, body: n.body }); });
+}
+/* One email for the anime episodes that came out together. */
+function animeMail(list) {
+  var site = props().getProperty('site') || '';
+  MailApp.sendEmail({ to: me(), name: 'Reelmark', subject: list.length === 1 ? list[0].title + ': ' + list[0].body : list.length + ' anime have new episodes: ' + list.map(function (n) { return n.title; }).join(', ').slice(0, 150),
+    body: list.map(function (n) { return n.title + '\n' + n.body; }).join('\n\n'),
+    htmlBody: '<div style="font:16px/1.5 sans-serif;max-width:520px">' + list.map(function (n) {
+      return '<table style="margin:0 0 16px"><tr>' + (/^https:/.test(n.img || '') ? '<td style="padding-right:14px;vertical-align:top"><img src="' + xml(n.img) + '" width="80" alt=""></td>' : '') + '<td style="vertical-align:top"><b style="font-size:18px">' + xml(n.title) + '</b><br>' + xml(n.body) + (n.network ? '<br><span style="color:#777">' + xml(n.network) + '</span>' : '') + (/^https:/.test(site) && n.id ? '<br><a href="' + xml(site + '#t-' + n.id) + '">Open in Reelmark</a>' : '') + '</td></tr></table>'; }).join('') + '<p style="color:#777;font-size:13px">You can turn these emails off in Reelmark, You, Setup, Preferences.</p></div>' });
+}
+/* Run this once from the editor after pasting a newer script: it restarts the timers on this code and sends a sample email. */
+function startEmails() {
+  startTimers();
+  animeMail([{ id: '', title: 'Anime emails are on', body: 'You will get an email like this when an anime episode on your lists comes out.', img: '', network: '' }]);
+  console.log('Done. The timers are running and a sample email is on its way to you.');
 }
 function backgroundCheck() {
   props().setProperty('nextSweep', String(Date.now() + 6 * 36e5)); // set first, so a crash cannot make it run again and again

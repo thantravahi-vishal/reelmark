@@ -6,7 +6,7 @@ const KINDS = { anime: 'Anime', movie: 'Movies', tv: 'TV' }; // in the order the
 
 function newState() {
   return { v: 1, items: {}, lists: {}, friends: {}, skipped: {}, deleted: {}, malSnap: {}, sequels: { checked: {}, added: {} }, sweptAt: 0,
-    settings: { name: '', titleLang: 'en', shareRatings: true, shareWatched: true, privateProfile: false, autoPaste: true, dailyEmail: true, updated: 0 } };
+    settings: { name: '', titleLang: 'en', shareRatings: true, shareWatched: true, privateProfile: false, autoPaste: true, dailyEmail: true, animeEmail: true, updated: 0 } };
 }
 const isMovie = it => it.kind === 'movie';
 const epKey = e => e.s + 'x' + e.n;

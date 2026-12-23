@@ -5,6 +5,7 @@
    3. Open the web app link it gives you. It shows your private helper link, once. Paste that in Reelmark, Setup.
    For MyAnimeList: make a free app at myanimelist.net/apiconfig (type "other", redirect URL = your web app link),
    paste its Client ID between the quotes below, then Deploy, Manage deployments, Edit, New version.
+   Updating later? Paste the new script over the old one, save, choose startEmails above and press Run. Your link stays the same.
    Lost your link? Choose resetLink above, press Run, then open the web app link again.
    ============================================================ */
 var MAL_CLIENT_ID = '';
@@ -21,14 +22,17 @@ function rev() { return +(props().getProperty('rev') || 0); }
 function locked(f) { var l = LockService.getScriptLock(); l.waitLock(25000); try { return f(); } finally { l.releaseLock(); } }
 function inbox(v) { if (v) props().setProperty('inbox', JSON.stringify(v.slice(-40))); return JSON.parse(props().getProperty('inbox') || '[]'); }
 
+function startTimers() {
+  ScriptApp.getProjectTriggers().forEach(function (x) { ScriptApp.deleteTrigger(x); });
+  ScriptApp.newTrigger('dailyEmail').timeBased().everyDays(1).atHour(8).create();
+  ScriptApp.newTrigger('monthlyBackup').timeBased().onMonthDay(1).atHour(6).create();
+  ScriptApp.newTrigger('tick').timeBased().everyMinutes(5).create();
+}
 function firstOpen() {
   return locked(function () {
     if (props().getProperty('token')) return page('This helper is already connected', '<p>To get a new link, open the script, choose <b>resetLink</b>, press Run, and open this page again.</p>');
     var t = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, ''); props().setProperty('token', t); file();
-    ScriptApp.getProjectTriggers().forEach(function (x) { ScriptApp.deleteTrigger(x); });
-    ScriptApp.newTrigger('dailyEmail').timeBased().everyDays(1).atHour(8).create();
-    ScriptApp.newTrigger('monthlyBackup').timeBased().onMonthDay(1).atHour(6).create();
-    ScriptApp.newTrigger('tick').timeBased().everyMinutes(5).create(); props().setProperties({ since: String(Date.now()), toldUntil: String(Date.now()) }); pushKeys();
+    startTimers(); props().setProperties({ since: String(Date.now()), toldUntil: String(Date.now()) }); pushKeys();
     return page('Your helper is ready', '<p>Copy this private link and paste it in Reelmark, under You, Setup, Google helper. It is shown only this once.</p><textarea rows="5" style="width:100%;font:15px monospace" readonly>' + xml(ScriptApp.getService().getUrl() + '?k=' + t) + '</textarea>');
   });
 }
