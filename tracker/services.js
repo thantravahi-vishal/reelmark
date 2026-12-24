@@ -4,7 +4,7 @@ const num = v => v === '' || v == null || isNaN(v) ? null : +v;
 const getJson = async (url, o) => { const r = await fetch(url, { credentials: 'include', ...o }); if (!r.ok) throw new Error('answer ' + r.status); return r.json(); };
 
 const Netflix = {
-  known: {},
+  known: {}, mine: '', // mine: the id of one chosen profile, or empty for the active one
   async info(id) {
     if (this.known[id]) return this.known[id];
     const v = (await getJson('https://www.netflix.com/nq/website/memberapi/release/metadata?movieid=' + id)).video; if (!v) return null;
@@ -14,12 +14,12 @@ const Netflix = {
   },
   // The history page's own request. It needs the profile's id, which the page names.
   async part(pg) {
-    if (!this.guid) { const m = /"userInfo":\{"data":\{[^}]*"userGuid":"(.*?)"/.exec(await (await fetch('https://www.netflix.com/settings/viewed/', { credentials: 'include' })).text()); if (!m) throw new Error('answer 401'); this.guid = m[1]; }
+    if (!this.guid) { const m = /"userInfo":\{"data":\{[^}]*"userGuid":"(.*?)"/.exec(await (await fetch('https://www.netflix.com/settings/viewed/' + this.mine, { credentials: 'include' })).text()); if (!m) throw new Error('answer 401'); this.guid = this.mine || m[1]; }
     const j = await getJson('https://www.netflix.com/api/aui/pathEvaluator/web/%5E2.0.0?method=call&callPath=' + encodeURIComponent('["aui","viewingActivity",' + pg + ',20]') + '&falcor_server=0.1.0', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'x-netflix.request.routing': '{"path":"/nq/aui/endpoint/%5E1.0.0-web/pathEvaluator","control_tag":"auinqweb"}' }, body: 'param=' + encodeURIComponent(JSON.stringify({ guid: this.guid })) });
     return j.jsonGraph.aui.viewingActivity.value.viewedItems || [];
   },
-  async history(since) {
-    const out = []; this.guid = '';
+  async history(since, mine) {
+    const out = []; this.guid = ''; this.mine = mine || '';
     for (let pg = 0; pg < 5; pg++) {
       const l = await this.part(pg);
       for (const x of l) { if (!(x.date > since)) return out; if (x.duration && x.bookmark != null && x.bookmark < x.duration * .85) continue; const i = await this.info(x.movieID); if (i) out.push({ ...i, at: x.date }); }
