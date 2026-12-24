@@ -4,10 +4,8 @@ const ACCOUNT = __ACCOUNT__;
    The first time it shows the login page. Your password goes only to that page; this script never sees it. */
 const PAGE = __SERVICES__;
 const SITES = { Crunchyroll: ['https://www.crunchyroll.com/', 'https://www.crunchyroll.com/login'], Netflix: ['https://www.netflix.com/settings/viewed', 'https://www.netflix.com/account'] };
-const asked = JSON.stringify([args.shortcutParameter, args.plainTexts]).toLowerCase(), byItself = /crunchyroll|netflix/.test(asked), link = args.queryParameters || {}, tapped = !!(link.tap || link.connect), LAST = 'reelmark last', inApp = config.runsInApp || config.runsFromHomeScreen;
-let names = Object.keys(SITES).filter(n => asked.includes(n.toLowerCase()) || link.connect === n); // a Connect button in Reelmark names one
-if (link.change) for (const k of ['reelmark Netflix profile', 'reelmark Netflix profile checked']) if (Keychain.contains(k)) Keychain.remove(k);
- const said = []; const MINE = 'reelmark Netflix profile', SURE = 'reelmark Netflix profile checked'; let name, KEY, bad = false; // both can be asked for in one run
+const asked = JSON.stringify([args.shortcutParameter, args.plainTexts]).toLowerCase(), byItself = /crunchyroll|netflix/.test(asked), tapped = !!(args.queryParameters || {}).tap, LAST = 'reelmark last', inApp = config.runsInApp || config.runsFromHomeScreen;
+let names = Object.keys(SITES).filter(n => asked.includes(n.toLowerCase())); const said = []; const MINE = 'reelmark Netflix profile', SURE = 'reelmark Netflix profile checked'; let name, KEY, bad = false; // both can be asked for in one run
 
 // iPhone gives a widget no way to show a login page, so the widget only shows how it went last time. Tapping it does the update in the app.
 function widget() {
@@ -27,8 +25,8 @@ async function readFrom(web, page, since, mine) {
   try { await web.loadURL(page); } catch (e) { return { error: String(e.message || e) }; }
   return JSON.parse(await web.evaluateJavaScript('(() => {' + PAGE + '\n' + name + '.history(' + since + ', ' + JSON.stringify(mine) + ').then(l => completion(JSON.stringify({ list: l })), e => completion(JSON.stringify({ error: String(e.message || e) }))); })(); 0', true));
 }
-async function send(items, read) {
-  const r = new Request(ACCOUNT.url + '?f=scrobble&k=' + encodeURIComponent(ACCOUNT.k)); r.method = 'POST'; r.headers = { 'Content-Type': 'text/plain' }; r.body = JSON.stringify({ items, read });
+async function send(items) {
+  const r = new Request(ACCOUNT.url + '?f=scrobble&k=' + encodeURIComponent(ACCOUNT.k)); r.method = 'POST'; r.headers = { 'Content-Type': 'text/plain' }; r.body = JSON.stringify({ items });
   let j; try { j = JSON.parse(await r.loadString()); } catch (e) { throw new Error('Your library could not be reached. It will try again next time.'); }
   if (j.error) throw new Error(/no longer valid/.test(j.error) ? 'Copy the script from Reelmark again, because its login has ended.' : j.error); if (!j.items) throw new Error('Your Google script needs its newest version.'); return j.items;
 }
@@ -74,7 +72,6 @@ async function run() {
     Keychain.set(KEY, String(some[some.length - 1].at)); // only what has arrived counts as done
   }
   if (!Keychain.contains(KEY)) Keychain.set(KEY, String(since)); // it worked, even with nothing to read
-  try { await send([], name); } catch (e) { } // lets Reelmark show when this was last read
   const more = [n.waiting ? n.waiting + ' more will be added when you open Reelmark.' : '', n.none ? n.none + ' not found in your library.' : ''].filter(Boolean).join(' ');
   said.push(done.length ? done.length + ' marked from ' + name + ': ' + done[done.length - 1] : 'Up to date with ' + name);
   if (done.length || more) await tell(done.length ? done.length + ' marked from ' + name : name + ' history read', [done.slice(-5).join(', '), more].filter(Boolean).join('. '));

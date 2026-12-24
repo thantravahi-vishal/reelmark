@@ -78,8 +78,7 @@ function push(b) {
   });
 }
 function scrobble(b) {
-  if (b.items) { if (/^(Netflix|Crunchyroll)$/.test(b.read)) locked(function () { var r = reads(); r[b.read] = Date.now(); props().setProperty('reads', JSON.stringify(r)); }); // the iPhone script says which history it has read
-    return { items: b.items.length ? report(b.items.slice(0, 40)) : [] }; } // the browser tracker sends several at once
+  if (b.items) return { items: report(b.items.slice(0, 40)) }; // the browser tracker sends several at once
   var q = readScrobble(b); if (!q) return { ignored: true };
   var r = report([b])[0]; return r === 'waiting' ? { ok: true, waiting: q.title } : { ok: true, marked: q.title };
 }

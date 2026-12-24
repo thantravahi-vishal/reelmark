@@ -25,8 +25,7 @@ function allowed(k) {
   who = ''; return false;
 }
 function tmdbKey() { return props().getProperty('tmdb') || as('', function () { return props().getProperty('tmdb'); }) || ''; }
-function reads() { return JSON.parse(props().getProperty('reads') || '{}'); }
-function about() { var p = person(); return { reads: reads(), name: p.name, owner: !who, email: who ? p.email || '' : '' }; }
+function about() { var p = person(); return { name: p.name, owner: !who, email: who ? p.email || '' : '' }; }
 
 /* The app stretches the password before sending it, so this script never sees the password itself. */
 function sealPass(salt, pass) { return b64u(sha(utf8(salt + ':' + pass))); }

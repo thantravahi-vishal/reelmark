@@ -1,6 +1,6 @@
 // Reelmark: reads your own watch history on the Crunchyroll, Netflix or Prime Video page you are logged in to, and hands it to the shortcut. It sends nothing anywhere else.
 (async () => {
-  const KEY = 'reelmark-page', BEAT = 'reelmark-beat', host = location.hostname, DONE = .7;
+  const KEY = 'reelmark-page', BEAT = 'reelmark-beat', host = location.hostname, DONE = .85;
   const within = (ms, p) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('The site took too long to answer. Try again.')), ms))]);
   const call = (path, o) => within(15000, fetch('https://' + (/primevideo/.test(host) ? 'www.primevideo.com' : /netflix/.test(host) ? 'www.netflix.com' : 'www.crunchyroll.com') + '/' + path, { credentials: 'include', ...o }));
   const why = async r => { let c = ''; try { const j = await r.json(); c = j.code || j.error || ''; } catch (e) { } return r.status + (typeof c === 'string' && c ? ' ' + c : ''); };
