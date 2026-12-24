@@ -1,14 +1,14 @@
 /* Reelmark screens. Text from outside always goes through esc() (the h`` template does it) before it reaches the page. */
 var local = {}; // stays on this phone: keys and helper address
 const Api = window.DemoApi || RealApi, DEMO = !!window.DemoApi, $ = s => document.querySelector(s), now = () => Date.now();
-let S = newState(), ui = { kind: 'anime', status: 'watching', sort: 'updated', month: 0, day: '', find: '', fkind: '', shown: 60, edit: false, picked: new Set(), charts: { kind: 'anime', sort: 'popular', span: 'year', genre: '', year: '' }, period: 'year', pshift: 0 };
+let S = newState(), ui = { dkind: '', kind: 'anime', status: 'watching', sort: 'updated', month: 0, day: '', find: '', fkind: '', shown: 60, edit: false, picked: new Set(), charts: { kind: 'anime', sort: 'popular', span: 'year', genre: '', year: '' }, period: 'year', pshift: 0 };
 const temp = {}; // titles looked at but not added yet
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 class Raw { constructor(s) { this.s = s; } toString() { return this.s; } }
 const raw = s => new Raw(s), put = v => v instanceof Raw ? v.s : Array.isArray(v) ? v.map(put).join('') : v === false || v == null ? '' : esc(v);
 const h = (p, ...v) => raw(p.reduce((a, x, i) => a + put(v[i - 1]) + x));
-const ICON = { home: 'M4 11 12 4l8 7v9h-6v-6h-4v6H4z', cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', find: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM20 20l-4.8-4.8', lists: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', you: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21c1-5 4-6 8-6s7 1 8 6', back: 'M15 5l-7 7 7 7', check: 'M5 12.5l4.5 4.5L19 7.5', heart: 'M12 20C5 15 3 12 3 8.500A4.500 4.500 0 0 1 12 7a4.500 4.500 0 0 1 9 1.500C21 12 19 15 12 20z', share: 'M12 15V4M8 7l4-4 4 4M6 11H5v9h14v-9h-1', again: 'M19 12a7 7 0 1 1-2-5M19 3v5h-5', close: 'M6 6l12 12M18 6 6 18', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', plus: 'M12 5v14M5 12h14', more: 'M5 12h.01M12 12h.01M19 12h.01', paste: 'M8 5H6v15h12V5h-2M9 3h6v4H9z' };
+const ICON = { home: 'M4 11 12 4l8 7v9h-6v-6h-4v6H4z', cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', find: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM20 20l-4.8-4.8', lists: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', next: 'M4 10h16v10H4zM6 6.500h12M8.500 3h7', disc: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM15.500 8.500l-2 5-5 2 2-5z', you: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21c1-5 4-6 8-6s7 1 8 6', back: 'M15 5l-7 7 7 7', check: 'M5 12.5l4.5 4.5L19 7.5', heart: 'M12 20C5 15 3 12 3 8.500A4.500 4.500 0 0 1 12 7a4.500 4.500 0 0 1 9 1.500C21 12 19 15 12 20z', share: 'M12 15V4M8 7l4-4 4 4M6 11H5v9h14v-9h-1', again: 'M19 12a7 7 0 1 1-2-5M19 3v5h-5', close: 'M6 6l12 12M18 6 6 18', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', plus: 'M12 5v14M5 12h14', more: 'M5 12h.01M12 12h.01M19 12h.01', paste: 'M8 5H6v15h12V5h-2M9 3h6v4H9z' };
 const icon = n => raw(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[n]}"/></svg>`);
 // Anime first, then movies, then TV. Sorting is stable, so the order inside each kind stays.
 const kindRank = i => Object.keys(KINDS).indexOf(i.kind), animeFirst = (list, of = x => x) => list.slice().sort((a, b) => kindRank(of(a)) - kindRank(of(b)));
@@ -68,15 +68,20 @@ async function nameAnime(id) { try { const r = await Api.animeTitles(S.items[id]
 /* ---------- home ---------- */
 const eps = it => (it.eps || []);
 const leftOf = i => { const p = progress(i, now()); return p.aired - p.seen; };
+// Anime first, then whatever is closest to finished.
+function watchQueue() {
+  const all = Object.values(S.items).filter(i => i.list), t = now();
+  const up = all.filter(i => !isMovie(i) && (i.list === 'watching' || activeRewatch(i))).map(i => ({ i, e: nextEp(i, t) })).filter(x => x.e).sort((a, b) => lastSeen(b.i) - lastSeen(a.i));
+  return animeFirst([...up, ...all.filter(i => isMovie(i) && activeRewatch(i)).map(i => ({ i }))].sort((a, b) => leftOf(a.i) - leftOf(b.i)), x => x.i); // anime first, then whatever is closest to finished
+}
 function viewHome() {
   const all = Object.values(S.items).filter(i => i.list), t = now();
-  if (!all.length) return h`<div class="empty"><h3>Your library is empty</h3><p>Search for something you are watching, or bring your history from another tracker.</p><div class="row" style="justify-content:center"><a class="btn" href="#discover">Find a title</a><a class="btn soft" href="#setup">Import history</a></div></div>
+  if (!all.length) return h`<div class="empty"><h3>Your library is empty</h3><p>Search for something you are watching, or bring your history from another tracker.</p><div class="row" style="justify-content:center"><a class="btn" href="#search">Find a title</a><a class="btn soft" href="#setup">Import history</a></div></div>
     ${!Api.hasMovies() ? keyCard() : ''}`;
-  const up = all.filter(i => !isMovie(i) && (i.list === 'watching' || activeRewatch(i))).map(i => ({ i, e: nextEp(i, t) })).filter(x => x.e).sort((a, b) => lastSeen(b.i) - lastSeen(a.i));
-  const queue = animeFirst([...up, ...all.filter(i => isMovie(i) && activeRewatch(i)).map(i => ({ i }))].sort((a, b) => leftOf(a.i) - leftOf(b.i)), x => x.i); // anime first, then whatever is closest to finished
+  const queue = watchQueue();
   const seen1 = new Set(), soon = schedule(S, t, t + 60 * DAY, ['watching', 'plan', 'done']).filter(x => !seen1.has(x.it.id) && seen1.add(x.it.id)).slice(0, 20), recent = events(S).filter(e => e.ts).slice(0, 10);
   return h`${oldHelper() ? h`<div class="panel"><p>Your Google script needs an update before iPhone history can arrive.</p><a class="btn soft" href="#setup">Show me how</a></div>` : ''}
-  <div class="head first"><h2>Watch next</h2>${seeList(queue.length ? queue[0].i.kind : 'anime', 'watching')}</div>${queue.length ? h`<div class="shelf" id="s-next">${queue.slice(0, 30).map(x => ticket(x.i, x.e))}</div>` : h`<p class="dim">You are caught up on everything you are watching.</p>`}
+  <div class="head first"><h2>Watch next</h2><a class="see" href="#next">See all</a></div>${queue.length ? h`<div class="shelf" id="s-next">${queue.slice(0, 30).map(x => ticket(x.i, x.e))}</div>` : h`<p class="dim">You are caught up on everything you are watching.</p>`}
   ${freshRow()}
   ${recent.length ? row('Recently watched', 's-recent', recent.map(e => tile(e.it, monthDay(e.ts) + (e.ep ? ', ' + epLabel(e.ep) : ''), { label: '' })), h`<a class="see" href="#history">See all</a>`) : ''}
   ${soon.length ? row('Airing next', 's-soon', soon.map(x => tile(x.it, monthDay(x.t) + (x.allDay ? '' : ', ' + fmtTime(x.t)), { label: x.ep ? epLabel(x.ep) : 'Release' })), h`<a class="see" href="#calendar">See all</a>`) : ''}
@@ -133,6 +138,24 @@ function ticket(it, e) {
 }
 async function fill(sel, job, draw) { try { const r = await job(), el = $(sel); if (el) el.innerHTML = r.length ? h`${r.map(draw)}`.s : '<p class="dim">Nothing to show right now.</p>'; } catch (e) { const el = $(sel); if (el) el.innerHTML = e.needKey ? '<p class="dim">Movies need your free TMDB key. <a href="#setup">Add it in Setup</a>.</p>' : h`<p class="dim">${e.message}</p>`.s; } }
 
+/* ---------- up next ---------- */
+const NEW = 14 * DAY, freshEps = (it, t) => eps(it).filter(e => epTime(e) <= t && epTime(e) > t - NEW && !(epKey(e) in currentSeen(it))).length;
+function epRow(it, e, note) {
+  const p = progress(it, now()), left = p.aired - p.seen;
+  return h`<div class="ticket urow"><a href="#t-${it.id}"><span class="up">${poster(it)}${e && left ? h`<span class="count">${left}</span>` : ''}</span><span class="ub"><b>${T(it)}</b><span class="ue">${e ? epLabel(e) : 'Movie'}${it.runtime ? h`<small>${it.runtime}m</small>` : ''}${note ? h`<em>${note}</em>` : ''}</span>${e && e.name ? h`<small class="un">${e.name}</small>` : ''}${e ? h`<span class="bar"><span class="meter"><i style="width:${p.aired ? p.seen / p.aired * 100 : 0}%"></i></span><small>${p.seen}/${p.aired}${it.runtime && left ? ' · ' + dur(left * it.runtime) + ' left' : ''}</small></span>` : ''}</span></a><button class="stub" data-do="tear" data-id="${it.id}" data-ep="${e ? epKey(e) : 'm'}" aria-label="Mark ${T(it)} ${e ? epLabel(e) : ''} as watched">${icon('check')}</button></div>`;
+}
+function viewNext() {
+  const t = now(), queue = watchQueue(), out = x => x.e ? freshEps(x.i, t) : 0, fresh = queue.filter(out), rest = queue.filter(x => !out(x));
+  const start = animeFirst(Object.values(S.items).filter(i => i.list === 'plan' && !isMovie(i)).map(i => ({ i, e: nextEp(i, t) })).filter(x => x.e).sort((a, b) => (b.i.siteRating || 0) - (a.i.siteRating || 0)), x => x.i);
+  const part = (name, l, note, see) => l.length ? h`<div class="head"><h2>${name} <span class="n">${l.length}</span></h2>${see || ''}</div>${l.slice(0, see ? 10 : 200).map(x => epRow(x.i, x.e, note && note(x)))}` : '';
+  return h`<div class="stack">${part('New episodes', fresh, x => x.e.n === 1 && x.e.s > 1 ? 'New season' : out(x) > 1 ? out(x) + ' new' : 'New')}${part('Watch next', rest)}${part('Start watching', start, null, start.length ? seeList(start[0].i.kind, 'plan') : '')}${queue.length || start.length ? '' : h`<div class="empty"><h3>You are all caught up</h3><p>New episodes of what you watch show up here.</p><a class="btn" href="#discover">Find something new</a></div>`}</div>`;
+}
+function viewUpcoming() {
+  const t = now(), by = new Map(), today = localDay(t), next = localDay(t + DAY); schedule(S, t, t + 60 * DAY).slice(0, 80).forEach(x => { const k = localDay(x.t); by.set(k, [...(by.get(k) || []), x]); });
+  if (!by.size) return h`<div class="empty"><h3>Nothing scheduled</h3><p>Release dates of titles on your lists show up here.</p></div>`;
+  return h`${[...by].map(([k, l]) => h`<h3 class="day">${k === today ? 'Today' : k === next ? 'Tomorrow' : fmtDay(k + 'T12:00')}</h3>${l.map(x => line(x.it, x.ep ? epLabel(x.ep) + (x.ep.name ? ' · ' + x.ep.name : '') : 'Release', x.allDay ? '' : fmtTime(x.t)))}`)}`;
+}
+
 /* ---------- calendar ---------- */
 function viewCalendar() {
   const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + ui.month); d.setHours(0, 0, 0, 0);
@@ -152,18 +175,22 @@ const line = (it, sub, end) => h`<a class="line" href="#t-${it.id}">${poster(it)
 /* ---------- discover ---------- */
 function viewDiscover() {
   const c = ui.charts, y = new Date().getFullYear();
-  return h`<form class="searchbar" data-form="search"><input id="q" type="search" enterkeyhint="search" placeholder="Title, or a link you copied" value="${ui.find}" aria-label="Search" autocomplete="off"><button type="button" class="btn soft" data-do="paste" aria-label="Paste and search">${icon('paste')}</button></form>
-  <div id="results">${ui.find ? h`<p class="dim">Searching…</p>` : h`
-  ${seasonRow()}
-  ${PICKS.map(([k, name]) => row(name + ' for you', 'pick-' + k, pickCards(k)))}
+  const k = ui.dkind, on = x => !k || k === x;
+  return h`<div id="aura" aria-hidden="true"></div><div class="seg kinds">${[['', 'All'], ...Object.entries(KINDS)].map(([v, l]) => h`<button data-do="dkind" data-v="${v}" aria-pressed="${String(v === k)}">${l}</button>`)}</div>
+  <div id="hero"><div class="slides"><div class="slide"></div></div></div>
+  ${on('anime') ? seasonRow() : ''}
+  ${PICKS.filter(x => on(x[0])).map(([k, name]) => row(name + ' for you', 'pick-' + k, pickCards(k)))}
   <div class="head"><h2>New & next</h2><button class="see" data-do="gocharts" data-sort="new">See all</button></div><div class="seg">${[['', 'Released'], ['1', 'Coming soon']].map(([v, l]) => h`<button data-do="soon" data-v="${v}" aria-pressed="${String(v === (ui.soon || ''))}">${l}</button>`)}</div><div id="newnext" class="shelf"><p class="dim">Loading…</p></div>
   ${row('Trending · this week', 'trending', h`<p class="dim">Loading…</p>`, h`<button class="see" data-do="gocharts" data-sort="popular">See all</button>`)}
-  ${row('In theatres', 'theatres', h`<p class="dim">Loading…</p>`)}
-  ${row('New movies on streaming', 'ott', h`<p class="dim">Loading…</p>`)}
-  ${row('New on TV today', 'today', h`<p class="dim">Loading…</p>`)}
+  ${on('movie') ? [row('In theatres', 'theatres', h`<p class="dim">Loading…</p>`), row('New movies on streaming', 'ott', h`<p class="dim">Loading…</p>`)] : ''}
+  ${k === 'movie' ? '' : row('New on TV today', 'today', h`<p class="dim">Loading…</p>`)}
   <h2 id="best">Best and new</h2>${chips('charts.kind', Object.entries(KINDS), c.kind)}${chips('charts.span', [['week', 'This week'], ['month', 'This month'], ['year', 'This year'], ['all', 'All time']], c.span)}
   <div class="row" style="margin:6px 0 16px;flex-wrap:nowrap">${select('c-sort', [['popular', 'Most watched'], ['rating', 'Best rated'], ['new', 'Newest']], c.sort, 'data-set="charts.sort" aria-label="Sort"')}${select('c-genre', [['', 'All genres'], ...Api.genres.map(g => [g, g])], c.genre, 'data-set="charts.genre" aria-label="Genre"')}${select('c-year', [['', 'Any year'], ...Array.from({ length: y - 1949 }, (_, i) => [y - i, y - i])], c.year, 'data-set="charts.year" aria-label="Year"')}</div>
-  <div id="charts" class="grid"><p class="dim">Loading…</p></div><div style="text-align:center;margin-top:16px"><button class="btn soft" data-do="morecharts">Show more</button></div>`}</div>`;
+  <div id="charts" class="grid"><p class="dim">Loading…</p></div><div style="text-align:center;margin-top:16px"><button class="btn soft" data-do="morecharts">Show more</button></div>`;
+}
+function viewSearch() {
+  return h`<form class="searchbar" data-form="search"><input id="q" type="search" enterkeyhint="search" placeholder="Title, or a link you copied" value="${ui.find}" aria-label="Search" autocomplete="off"><button type="button" class="btn soft" data-do="paste" aria-label="Paste and search">${icon('paste')}</button></form>
+  <div id="results">${ui.find ? h`<p class="dim">Searching…</p>` : h`<p class="dim">Type any part of a name, in English or Japanese, or paste a link to a title.</p>`}</div>`;
 }
 const seasonNow = () => { const l = animeSeasons(now()); return l.find(x => x.key === ui.animeSeason) || l[0]; };
 function seasonRow() {
@@ -185,7 +212,7 @@ async function fillSeason() {
   try { for (let n = 1; n <= 12; n++) { const r = await page(n); if (!live()) return; draw(r, all && r.more); if (!all || !r.more) return; } }
   catch (e) { if (live()) { const old = $('#season').querySelector('p'); if (got.length) { if (old) old.textContent = 'The rest could not be loaded. Try again in a minute.'; } else $('#season').innerHTML = '<p class="dim">MyAnimeList is not answering. Try again in a minute.</p>'; } }
 }
-function fillNew() { const soon = !!ui.soon; fill('#newnext', () => cached('new' + soon, () => Api.newNext(soon)).then(l => soon === !!ui.soon ? l : cached('new' + !soon, () => Api.newNext(!soon))), x => { keep(x); return tile(owned(x) || x, x.premiered ? monthDay(x.premiered + 'T12:00') + ' · ' + (isMovie(x) ? 'Movie release' : 'Series premiere') : null); }); }
+function fillNew() { const soon = !!ui.soon; fill('#newnext', () => cached('new' + soon, () => Api.newNext(soon)).then(l => soon === !!ui.soon ? l : cached('new' + !soon, () => Api.newNext(!soon))).then(kindOnly), x => { keep(x); return tile(owned(x) || x, x.premiered ? monthDay(x.premiered + 'T12:00') + ' · ' + (isMovie(x) ? 'Movie release' : 'Series premiere') : null); }); }
 function chartQuery() { const c = ui.charts, days = { week: 7, month: 30, year: 0 }[c.span], q = { kind: c.kind, sort: c.sort, genre: c.genre, year: c.year, page: c.page || 1 }; if (!c.year && c.span !== 'all') { q.from = days ? localDay(now() - days * DAY) : new Date().getFullYear() + '-01-01'; q.to = localDay(now()); } return q; }
 const owned = x => mine(x.id) || Object.values(S.items).find(i => i.list && !isMovie(i) && x.id[0] === 'x' && i.ids.tmdb === x.ids.tmdb);
 const chartCard = x => { const m = owned(x); return tile(m || x, null, m ? { label: STATUS[m.list] } : {}); };
@@ -215,6 +242,17 @@ const foundTile = q => ({ x, o, names }) => {
   if (!m && x.id.startsWith('ma')) return seasonTile(x, note); if (!m) keep(x); return tile(o, note, m ? { label: STATUS[m.list] } : {});
 };
 const keep = x => { if (!S.items[x.id]) temp[x.id] = temp[x.id] || x; return x; };
+
+// The banner on Discover: what is trending, one at a time, with the page lit by the picture you are on.
+const kindOnly = l => ui.dkind ? l.filter(x => x.kind === ui.dkind) : l;
+async function fillHero() {
+  const k = ui.dkind; let l; try { l = kindOnly(await cached('trending', Api.trending)).filter(x => x.wide || x.img || DEMO).slice(0, 6); } catch (e) { l = []; }
+  const el = $('#hero'); if (!el || ui.dkind !== k) return; if (!l.length) { el.remove(); return; } l.forEach(keep);
+  const art = x => poster({ ...x, img: x.wide || x.img });
+  const light = x => { const a = $('#aura'), s = document.createElement('span'); if (!a) return; s.className = 'glow'; s.innerHTML = art(x).s; a.append(s); requestAnimationFrame(() => requestAnimationFrame(() => s.classList.add('on'))); while (a.children.length > 2) a.firstChild.remove(); };
+  el.innerHTML = h`<div class="slides">${l.map((x, i) => { const o = owned(x) || x; return h`<a class="slide" href="#t-${o.id}">${art(x)}<span class="rank" aria-hidden="true">${i + 1}</span><span class="cap2"><b>${T(o)}</b><small>${[isMovie(x) ? 'Movie' : KINDS[x.kind], x.year].filter(Boolean).join(' · ')}${x.siteRating ? ' ★ ' + x.siteRating.toFixed(1) : ''}${o.list ? h`<i>${STATUS[o.list]}</i>` : ''}</small></span></a>`; })}</div><div class="dots">${l.map((x, i) => h`<i class="${i ? '' : 'on'}"></i>`)}</div>`.s;
+  let at = 0; light(l[0]); const s = el.firstChild; s.addEventListener('scroll', () => { const n = Math.max(0, Math.min(l.length - 1, s.scrollLeft + s.clientWidth > s.scrollWidth - 4 ? l.length - 1 : Math.round(s.scrollLeft / (s.firstChild.offsetWidth + 12)))); if (n === at) return; at = n; el.lastChild.querySelectorAll('i').forEach((d, i) => d.classList.toggle('on', i === n)); light(l[n]); }, { passive: true });
+}
 
 /* ---------- lists ---------- */
 function viewLists() {
@@ -391,7 +429,7 @@ function viewSetup() {
   ${trackPanel()}
   ${notePanel()}
   <div class="panel"><h3>Preferences</h3><label class="field">Your name, shown to friends<input id="s-name" maxlength="40" data-setting="name" value="${st.name}"></label><label class="field">Anime titles in${select('s-lang', [['en', 'English'], ['romaji', 'Romaji'], ['ja', 'Japanese']], st.titleLang, 'data-setting="titleLang"')}</label><label class="field">Show where to watch in${select('s-watch', COUNTRIES, watchIn(), 'data-setting="watchIn"')}</label>${DEMO ? '' : h`<label class="field">Country for "New on TV" and "In theatres"${select('s-country', COUNTRIES, local.country || 'US', 'data-country="1"')}</label>`}
-  ${mailed() ? tick('animeEmail', 'Email me when a new anime episode is out') : ''}${mailed() ? tick('dailyEmail', 'Email me each morning when something airs that day') : ''}${tick('autoPaste', 'Search what I copied when I open Discover')}${tick('privateProfile', 'Private profile: never make a friend code')}${tick('shareRatings', 'Include my ratings in friend codes')}${tick('shareWatched', 'Include what I watched in friend codes')}</div>
+  ${mailed() ? tick('animeEmail', 'Email me when a new anime episode is out') : ''}${mailed() ? tick('dailyEmail', 'Email me each morning when something airs that day') : ''}${tick('autoPaste', 'Search what I copied when I open Search')}${tick('privateProfile', 'Private profile: never make a friend code')}${tick('shareRatings', 'Include my ratings in friend codes')}${tick('shareWatched', 'Include what I watched in friend codes')}</div>
   <div class="panel"><h3>Start over</h3><p>Deletes everything saved on this device. Download a backup first.</p><button class="btn soft" data-do="wipe">Delete my data</button></div>`;
 }
 const FEATURES = [['Works here', ['Rewatch tracking with sessions, episode progress and history', 'Watchlists: 5 lists each for TV, anime and movies', 'Personal recommendations from your own ratings', 'Your own lists and lists that fill themselves, with no limit on number or size', 'Anime titles in English, Romaji or Japanese', 'Favourites', 'Year and month in review for every year and month', 'RSS, JSON and CSV export, plus JSON restore', 'No ads, private by default', 'Watch with friends, by exchanging codes', 'Quick edit: bulk move, bulk remove and typed ratings', 'All-time stats, heatmap, streaks and viewer type', 'Search from what you copied, links included', 'Where to watch each title in India, or another country you choose', 'Import from Simkl, Trakt, TV Time, Letterboxd, IMDb, Netflix, MyAnimeList and CSV', 'Sequels added to Plan to watch by themselves', 'Dashboard, history, calendar, countdowns and catalogue', 'Reviews and 140-character memos']],
@@ -402,33 +440,63 @@ const viewAbout = () => h`${FEATURES.map(([t, l]) => h`<div class="panel"><h3>${
   <div class="panel"><h3>Credits</h3><p>TV and anime data from <a href="https://www.tvmaze.com" target="_blank" rel="noopener">TVmaze</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA</a>.</p>${DEMO ? '' : h`<p><img src="https://www.themoviedb.org/assets/2/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg" alt="TMDB" width="130"></p>`}<p>This product uses the TMDB API but is not endorsed or certified by TMDB.</p><p>Where to watch: <a href="https://www.justwatch.com" target="_blank" rel="noopener">JustWatch</a>, through TMDB.</p><p>Japanese and Romaji titles and anime sequels from <a href="https://jikan.moe" target="_blank" rel="noopener">Jikan</a>. TV sequels from <a href="https://www.wikidata.org" target="_blank" rel="noopener">Wikidata</a>. Anime seasons in Simkl files are matched with <a href="https://github.com/Anime-Lists/anime-lists" target="_blank" rel="noopener">Anime-Lists</a>.</p><p class="dim">Reelmark is independent. It is not connected to Simkl or any other tracker.</p></div>`;
 
 /* ---------- moving between screens ---------- */
-const TABS = [['home', 'Home', 'home'], ['calendar', 'Calendar', 'cal'], ['discover', 'Discover', 'find'], ['you', 'You', 'you']];
-const TOPS = [['home', 'Dashboard'], ['lists', 'Watchlists'], ['mylists', 'Custom lists']];
-const VIEWS = { home: [viewHome, 'Reelmark'], calendar: [viewCalendar, 'Calendar'], discover: [viewDiscover, 'Discover'], lists: [viewLists, 'Reelmark', 'home'], mylists: [viewMyLists, 'Reelmark', 'home'], you: [viewYou, 'You'], review: [viewReview, 'In review', 'you'], history: [viewHistory, 'History', 'you'], friends: [viewFriends, 'Friends', 'you'], setup: [viewSetup, 'Setup', 'you'], about: [viewAbout, 'Features', 'you'] };
+const TABS = [['home', 'Home', 'home'], ['next', 'Up Next', 'next'], ['discover', 'Discover', 'disc']];
+const TOPS = [[['home', 'Dashboard'], ['lists', 'Watchlists'], ['mylists', 'Custom lists']], [['next', 'Up next'], ['upcoming', 'Upcoming'], ['calendar', 'Calendar']]];
+const VIEWS = { home: [viewHome, 'Reelmark'], next: [viewNext, 'Up Next'], upcoming: [viewUpcoming, 'Up Next', 'next'], calendar: [viewCalendar, 'Up Next', 'next'], discover: [viewDiscover, 'Discover'], search: [viewSearch, 'Search', 'discover'], lists: [viewLists, 'Reelmark', 'home'], mylists: [viewMyLists, 'Reelmark', 'home'], you: [viewYou, 'You', 'home'], review: [viewReview, 'In review', 'you'], history: [viewHistory, 'History', 'you'], friends: [viewFriends, 'Friends', 'you'], setup: [viewSetup, 'Setup', 'you'], about: [viewAbout, 'Features', 'you'] };
+// The bar stays in place between screens, so its highlight can glide to the tab you tap.
+let tabNow = '';
+function paintNav(x, sub) {
+  const nav = $('#nav'); if (!nav.children.length) nav.innerHTML = h`<i class="glide"></i>${TABS.map(([k, n, i]) => h`<a href="#${k}">${icon(i)}<span>${n}</span></a>`)}`.s;
+  let k = sub ? tabNow || 'home' : VIEWS[x] ? x : 'home'; while (VIEWS[k] && VIEWS[k][2]) k = VIEWS[k][2]; if (!TABS.some(t => t[0] === k)) k = 'home';
+  const g = nav.firstChild, was = nav.querySelector('[aria-current]'), left = a => a.offsetLeft; let to = null; tabNow = k;
+  nav.querySelectorAll('a').forEach(a => { if (a.hash === '#' + k) { to = a; a.setAttribute('aria-current', 'page'); } else a.removeAttribute('aria-current'); }); if (!to.offsetWidth) return;
+  const end = `translateX(${left(to)}px)`; g.style.width = to.offsetWidth + 'px'; g.style.transform = end;
+  if (was && was !== to && g.animate && !matchMedia('(prefers-reduced-motion:reduce)').matches) { // it stretches on the way, then settles
+    const a = Math.min(left(was), left(to)), wide = Math.max(left(was) + was.offsetWidth, left(to) + to.offsetWidth) - a, w = to.offsetWidth + 'px';
+    g.animate([{ transform: `translateX(${left(was)}px)`, width: was.offsetWidth + 'px' }, { transform: `translateX(${a}px)`, width: wide * .92 + 'px', offset: .4 }, { transform: `translateX(${left(to) + (left(to) > left(was) ? 4 : -4)}px)`, width: w, offset: .78 }, { transform: end, width: w }], { duration: 380, easing: 'ease-out' });
+    to.querySelector('svg').animate([{ transform: 'scale(.8)' }, { transform: 'scale(1.18)', offset: .6 }, { transform: 'none' }], { duration: 380, easing: 'ease-out' });
+  }
+}
+addEventListener('resize', () => { if (route) paintNav(route, /^[tl]-/.test(route)); });
+
+/* A tap you can feel. iPhones give a web page one way to do this: the tick of their own on/off switch, when a finger really taps its label.
+   So the bar and the mark buttons carry an invisible label with a hidden switch. Android has a vibration call. */
+const FEEL = '#nav a, #top, .tops a, .stub, .chk, .chip, .seg button, #refresh, .btn.gold[data-do], .tool:not([data-do=share])', SWITCH = 'switch' in HTMLInputElement.prototype && navigator.maxTouchPoints > 0;
+function arm() {
+  document.querySelectorAll(FEEL).forEach(b => {
+    if (b.closest('form') || b.querySelector(':scope > .hx')) return; const l = document.createElement('label'), i = document.createElement('input');
+    l.className = 'hx'; l.setAttribute('aria-hidden', 'true'); i.type = 'checkbox'; i.setAttribute('switch', ''); i.tabIndex = -1; l.append(i); b.append(l);
+  });
+}
+if (SWITCH) {
+  let due = 0; new MutationObserver(() => { if (!due) due = requestAnimationFrame(() => { due = 0; arm(); }); }).observe(document.body, { childList: true, subtree: true });
+  ['click', 'input', 'change'].forEach(n => addEventListener(n, e => { if (e.target.matches && e.target.matches('.hx input')) e.stopImmediatePropagation(); }, true)); // the switch's own events mean nothing to the app
+}
 let route = '', trail = 0; const scrolls = {};
 function render() {
   if (gated() && location.hash !== '#login') history.replaceState(null, '', '#login');
   const x = location.hash.slice(1) || 'home', same = x === route; if (!same) { scrolls[route] = scrollY; Object.assign(ui, { shown: 60, edit: false, moreUp: '', season: null, allEps: '', about: '' }); ui.picked.clear(); route = x; }
   const y = scrollY, id = x.slice(2), sub = /^[tl]-/.test(x), v = VIEWS[x] || VIEWS.home, l = x[0] === 'l' && sub ? S.lists[id] : null, open = same && document.querySelector('details[open]') ? [...document.querySelectorAll('details')].map(d => d.open) : null;
-  const tops = !sub && TOPS.some(t => t[0] === x) || !VIEWS[x] && !sub, slid = {}; document.querySelectorAll('.shelf[id]').forEach(e => { slid[e.id] = e.scrollLeft; });
+  const tops = sub ? null : TOPS.find(g => g.some(t => t[0] === x)) || (VIEWS[x] ? null : TOPS[0]), slid = {}; document.querySelectorAll('.shelf[id]').forEach(e => { slid[e.id] = e.scrollLeft; });
   const heatX = $('#heat') ? $('#heat').scrollLeft : 1e4;
-  $('#bar').innerHTML = h`<div>${sub || v[2] && !tops ? h`<button data-do="back" data-up="${sub && x[0] === 'l' ? 'mylists' : v[2] || 'home'}" aria-label="Back">${icon('back')}</button>` : ''}${!sub && v[1] === 'Reelmark' ? h`<h1 class="name">Reel<span>mark</span></h1>` : h`<h1>${sub ? (x[0] === 't' ? '' : l ? l.name : 'Favourites') : v[1]}</h1>`}${DEMO && !sub ? h`<span class="try">Preview with made-up titles</span>` : ''}${canRefresh() && !sub ? h`<button id="refresh" class="${syncing ? 'spin' : ''}" data-do="refresh" aria-label="Refresh">${icon('again')}</button>` : ''}</div>${tops ? h`<nav class="tops" aria-label="Your library">${TOPS.map(([k, n]) => h`<a href="#${k}" ${raw(k === x ? 'aria-current="page"' : '')}>${n}</a>`)}</nav>` : ''}`.s;
+  $('#bar').innerHTML = h`<div>${sub || v[2] && !tops ? h`<button data-do="back" data-up="${sub && x[0] === 'l' ? 'mylists' : v[2] || 'home'}" aria-label="Back">${icon('back')}</button>` : ''}${!sub && v[1] === 'Reelmark' ? h`<h1 class="name">Reel<span>mark</span></h1>` : h`<h1>${sub ? (x[0] === 't' ? '' : l ? l.name : 'Favourites') : v[1]}</h1>`}${DEMO && !sub ? h`<span class="try">Preview with made-up titles</span>` : ''}${canRefresh() && !sub ? h`<button id="refresh" class="${syncing ? 'spin' : ''}" data-do="refresh" aria-label="Refresh">${icon('again')}</button>` : ''}${tops || x === 'discover' ? h`<a href="#you" aria-label="You, stats and setup">${icon('you')}</a>` : ''}</div>${tops ? h`<nav class="tops" aria-label="Your library">${tops.map(([k, n]) => h`<a href="#${k}" ${raw(k === x ? 'aria-current="page"' : '')}>${n}</a>`)}</nav>` : ''}`.s;
   $('#view').innerHTML = (sub ? (x[0] === 't' ? viewTitle(id) : viewList(id)) : v[0]()).s;
   document.body.classList.toggle('gate', x === 'login'); document.body.classList.toggle('art', !!$('.detail')); if (x === 'setup' && local.me && local.me.owner && !DEMO) loadPeople();
-  $('#nav').innerHTML = TABS.map(([k, n, i]) => h`<a href="#${k}" ${raw(k === x || v[2] === k && !sub ? 'aria-current="page"' : '')}>${icon(i)}${n}</a>`.s).join('');
+  paintNav(x, sub); document.body.classList.toggle('stage', x === 'discover'); if (!same) document.body.classList.remove('down');
   if (open) document.querySelectorAll('details').forEach((d, i) => { if (open[i] !== undefined) d.open = open[i]; });
   if ($('#heat')) $('#heat').scrollLeft = heatX;
   const row = $('#seasons'), cur = row && row.querySelector('[aria-pressed=true]'); if (cur) row.scrollLeft = cur.offsetLeft - row.offsetLeft - (row.clientWidth - cur.offsetWidth) / 2;
-  scrollTo(0, same ? y : sub ? 0 : [...TABS, ...TOPS].some(t => t[0] === x) ? scrolls[x] || 0 : 0);
+  scrollTo(0, same ? y : sub ? 0 : [...TABS, ...TOPS.flat()].some(t => t[0] === x) ? scrolls[x] || 0 : 0);
   if (same) document.querySelectorAll('.shelf[id]').forEach(e => { if (slid[e.id]) e.scrollLeft = slid[e.id]; });
   if (x === 'home' && !DEMO) try { const l = [...new Set([...document.querySelectorAll('#view .shelf .poster img')].map(i => i.src))].slice(0, 12); if (l.length) localStorage.setItem('reelmark-reel', JSON.stringify(l)); } catch (e) { } // for the opening
   if ($('#pick-anime')) loadPicks();
-  if (x === 'discover') { if (ui.find) runSearch(); else { 
-    const face1 = x => { keep(x); return tile(owned(x) || x); }; fillSeason(); fillNew();
-    fill('#trending', () => cached('trending', Api.trending).then(l => animeFirst(l)), face1); fill('#theatres', () => cached('theatres', Api.theatres), face1); fill('#ott', () => cached('ott' + watchIn(), () => Api.ott(watchIn())), face1); fill('#today', () => cached('today', Api.today).then(l => animeFirst(l)), x => { keep(x); return tile(owned(x) || x, x.airs ? fmtTime(x.airs) + (x.network ? ', ' + x.network : '') : null, { label: x.ep || '' }); }); ui.charts.page = 1; fill('#charts', () => Api.browse(chartQuery()), r => { keep(r); return chartCard(r); }); } }
+  if (x === 'search' && ui.find) runSearch();
+  if (x === 'discover') {
+    const face1 = x => { keep(x); return tile(owned(x) || x); }; fillHero(); if ($('#season')) fillSeason(); fillNew();
+    fill('#trending', () => cached('trending', Api.trending).then(l => animeFirst(kindOnly(l))), face1); fill('#theatres', () => cached('theatres', Api.theatres), face1); fill('#ott', () => cached('ott' + watchIn(), () => Api.ott(watchIn())), face1); fill('#today', () => cached('today', Api.today).then(l => animeFirst(kindOnly(l))), x => { keep(x); return tile(owned(x) || x, x.airs ? fmtTime(x.airs) + (x.network ? ', ' + x.network : '') : null, { label: x.ep || '' }); }); ui.charts.page = 1; fill('#charts', () => Api.browse(chartQuery()), r => { keep(r); return chartCard(r); }); }
 }
 const memo = {}; const cached = (k, f) => memo[k] && memo[k].t > now() - 18e5 ? memo[k].p : (memo[k] = { t: now(), p: f().catch(e => { delete memo[k]; throw e; }) }).p;
-addEventListener('hashchange', () => { trail++; takeLink(); if ($('#dlg').open) $('#dlg').close(); render(); if (location.hash === '#discover') autoPaste(); });
+addEventListener('hashchange', () => { trail++; takeLink(); if ($('#dlg').open) $('#dlg').close(); if (location.hash !== '#search' || route !== 'search') render(); if (location.hash === '#search') autoPaste(); });
 function dialog(html) { $('#dlg').innerHTML = html.s; if (!$('#dlg').open) $('#dlg').showModal(); }
 function ask(title, body, yes, fn) { dialog(h`<h2>${title}</h2><p>${body}</p><div class="row end"><button class="btn soft" data-do="close">Cancel</button><button class="btn" data-do="yes">${yes}</button></div>`); ask.fn = fn; }
 
@@ -457,7 +525,7 @@ async function useCode(s) {
 let pasted = '';
 async function autoPaste(force) {
   if (!force && (!S.settings.autoPaste || DEMO || ui.find)) return;
-  try { const t = (await navigator.clipboard.readText()).trim(); if (!t || t.length > 300 || (!force && t === pasted)) return; pasted = t; if (/^RM1\./.test(t)) return; if (location.hash !== '#discover') return; ui.find = t; render(); }
+  try { const t = (await navigator.clipboard.readText()).trim(); if (!t || t.length > 300 || (!force && t === pasted)) return; pasted = t; if (/^RM1\./.test(t)) return; if (location.hash !== '#search') return; ui.find = t; render(); }
   catch (e) { if (force) { $('#q').focus(); toast('Press and hold the search box, then tap Paste.'); } }
 }
 async function download(name, text, type) {
@@ -624,10 +692,11 @@ const DO = {
   // MyAnimeList lists each season by itself; open the whole show, or search for it when the names differ.
   async openseason(d, el) {
     const x = seasonList[d.id], names = [x.title, ...Object.values(x.titles)].filter(Boolean).map(t => seasonOf(t).base), kind = isMovie(x) ? 'movie' : ''; el.disabled = true; toast('Opening…');
-    try { for (const q of [...new Set(names)].slice(0, 2)) { const hit = (await Api.search(q, kind)).find(r => isMovie(r) === isMovie(x) && names.some(n => plainTitle(n) === plainTitle(r.title))); if (hit) { location.hash = '#t-' + keep(hit).id; return; } } ui.find = names[0]; ui.fkind = kind; render(); toast('Pick the right one'); }
+    try { for (const q of [...new Set(names)].slice(0, 2)) { const hit = (await Api.search(q, kind)).find(r => isMovie(r) === isMovie(x) && names.some(n => plainTitle(n) === plainTitle(r.title))); if (hit) { location.hash = '#t-' + keep(hit).id; return; } } ui.find = names[0]; ui.fkind = kind; location.hash = '#search'; toast('Pick the right one'); }
     finally { el.disabled = false; }
   },
-  totop() { scrollTo({ top: 0, behavior: 'smooth' }); },
+  fab() { if (document.body.classList.contains('far')) return scrollTo({ top: 0, behavior: 'smooth' }); if (route !== 'search') { location.hash = '#search'; render(); } $('#q').focus(); },
+  dkind(d) { ui.dkind = d.v; if (d.v) ui.charts.kind = d.v; render(); },
   golist(d) { ui.kind = d.kind; ui.status = d.v; location.hash = '#lists'; },
   soon(d, el) { ui.soon = d.v; el.parentNode.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === el)); fillNew(); },
   gocharts(d) { Object.assign(ui.charts, { sort: d.sort, span: d.sort === 'new' ? 'month' : 'week', genre: '', year: '' }); render(); $('#best').scrollIntoView({ block: 'start' }); },
@@ -669,7 +738,7 @@ const DO = {
     if (syncing) return; const ok = await syncNow(true), n = local.news || {}; Object.keys(memo).forEach(k => delete memo[k]); render();
     if (ok === true) toast(n.now ? 'Added ' + n.names.join(', ') + (n.now > n.names.length ? ' and ' + (n.now - n.names.length) + ' more' : '') : n.waiting || (n.lost || []).length ? 'Nothing added. See the note on Home.' : 'Nothing new'); else if (syncErr) toast('Could not check. ' + syncErr);
   },
-  findlost(d) { const x = local.news.lost.splice(+d.v, 1)[0]; saveLocal(); ui.find = x.title; location.hash = '#discover'; },
+  findlost(d) { const x = local.news.lost.splice(+d.v, 1)[0]; saveLocal(); ui.find = x.title; location.hash = '#search'; },
   droplost(d) { local.news.lost.splice(+d.v, 1); saveLocal(); paintFresh(); },
   sync() { syncNow(); }, async backupnow() { try { await syncNow(true); await helper('backup'); toast('Backup saved to your Drive and emailed'); } catch (e) { toast(e.message); } },
   async mallogin() { try { const r = await helper('malLogin'); dialog(h`<h2>Connect MyAnimeList</h2><p>Sign in on MyAnimeList and allow access. When it says you are connected, come back here and tap Sync MyAnimeList now.</p><div class="row end"><a class="btn" href="${/^https:/.test(r.url) ? r.url : '#setup'}" target="_blank" rel="noopener">Open MyAnimeList</a></div>`); } catch (e) { toast(e.message); } },
@@ -677,7 +746,12 @@ const DO = {
   wipe() { ask('Delete everything on this device?', 'This cannot be undone.' + (local.helper ? ' The copy in your account stays, and this device is logged out.' : ''), 'Delete', async () => { $('#dlg').close(); await forget(); }); },
 };
 function drop(ids) { ids.forEach(id => { const it = S.items[id]; if (!it) return; temp[id] = { ...it, list: '', seen: {}, rewatches: [], rating: 0, fav: false }; delete S.items[id]; S.deleted[id] = Math.max(now(), it.updated || 0); }); save(); }
-document.addEventListener('click', e => { const b = e.target.closest('[data-do]'); if (b) { e.preventDefault(); const r = DO[b.dataset.do](b.dataset, b); if (r && r.catch) r.catch(x => toast(x.message)); } });
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-do]'), run = () => { const r = DO[b.dataset.do](b.dataset, b); if (r && r.catch) r.catch(x => toast(x.message)); };
+  if (e.target.closest('.hx')) { const a = e.target.closest('a'); setTimeout(() => b ? run() : a && (location.hash = a.hash)); return; } // the switch ticks first, then the page changes
+  if (navigator.vibrate && e.target.closest(FEEL)) navigator.vibrate(8);
+  if (b) { e.preventDefault(); run(); }
+});
 document.addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target.dataset.form;
   try {
@@ -704,5 +778,8 @@ document.addEventListener('change', e => {
     if (act === 'remove') drop(ids); else ids.forEach(i => { S.items[i].list = act.slice(5); touch(S.items[i]); }); save(); ui.picked.clear(); render();
     toast(plural(ids.length, 'title') + (act === 'remove' ? ' removed' : ' moved'), () => { JSON.parse(old).forEach(i => { S.items[i.id] = touch(i, now()); delete S.deleted[i.id]; }); save(); render(); }); }
 });
-addEventListener('scroll', () => $('#top').classList.toggle('on', scrollY > 700), { passive: true });
+let lastY = 0; addEventListener('scroll', () => { // going down hides the bar and leaves the round button; going up brings it back
+  const y = Math.max(0, scrollY), c = document.body.classList; c.toggle('moved', y > 8); c.toggle('far', y > 500); $('#top').setAttribute('aria-label', y > 500 ? 'Back to the top' : 'Search');
+  if (y < 90 || y < lastY - 5) c.remove('down'); else if (y > lastY + 5) c.add('down'); else return; lastY = y;
+}, { passive: true });
 let typeT; document.addEventListener('input', e => { if (e.target.id === 'q') { clearTimeout(typeT); const v = e.target.value; typeT = setTimeout(() => { if (v === ui.find || (v.trim().length < 2 && v)) return; ui.find = v; if (!v) return render(); if (!$('#results')) return; $('#results').innerHTML = '<p class="dim">Searching…</p>'; runSearch(); }, 450); } });

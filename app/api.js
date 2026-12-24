@@ -179,7 +179,7 @@ const RealApi = (() => {
     const r = await jk('/seasons/' + year + '/' + name + '?sfw=true&page=' + (page || 1)); if (!r) return { list: [], more: false };
     return { more: !!(r.pagination && r.pagination.has_next_page), list: r.data.filter(a => !['Music', 'PV', 'CM'].includes(a.type)).sort((a, b) => (b.members || 0) - (a.members || 0)).map(a => ({ ...malItem(a), year: a.year || year })) };
   }
-  const trending = async () => (await td('/trending/all/week')).results.filter(x => x.media_type === 'movie' || x.media_type === 'tv').map(x => x.media_type === 'movie' ? fromMovie(x) : fromTdTv(x));
+  const trending = async () => (await td('/trending/all/week')).results.filter(x => x.media_type === 'movie' || x.media_type === 'tv').map(x => ({ ...(x.media_type === 'movie' ? fromMovie(x) : fromTdTv(x)), wide: x.backdrop_path ? TMDB_IMG.replace(/w\d+$/, 'w780') + x.backdrop_path : '' }));
   // Films and new series that came out in the last month, or come in the next two.
   async function newNext(soon) {
     const d = n => localDay(Date.now() + n * 864e5), from = soon ? d(1) : d(-30), to = soon ? d(60) : d(0), all = await Promise.all(['anime', 'movie', 'tv'].map(kind => browse({ kind, sort: 'popular', from, to }).then(l => l.filter(x => x.kind === kind && x.img).slice(0, 8))));
