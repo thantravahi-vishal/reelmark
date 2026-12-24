@@ -1,5 +1,32 @@
 /* Where titles come from. TV and anime: TVmaze (no key). Movies, charts and recommendations: TMDB (free personal key).
    Extra anime names: Jikan. All calls go straight from the phone to these services. */
+// How well a name fits what was typed: the whole name, its start, the start of each word, or letters inside it.
+function nameScore(q, names) {
+  const want = plainTitle(q), words = want.split(' '), tight = want.replace(/ /g, ''); if (!want) return 0;
+  return Math.max(0, ...names.map(n => { const t = plainTitle(n), has = t.split(' '); return t === want ? 5 : t.startsWith(want) ? 4 : words.every(w => has.some(x => x.startsWith(w))) ? 3 : t.replace(/ /g, '').includes(tight) ? 2 : 0; }));
+}
+/* One list from several sources. MyAnimeList knows the English, Japanese and short names of an anime, so it ties together
+   a show that one source lists in English and another in Japanese. */
+function joinFound(q, kind, src) {
+  const base = n => plainTitle(seasonOf(n).base), near = (a, b) => !a || !b || Math.abs(a - b) <= 1, film = x => x.kind === 'movie', out = [];
+  const add = (x, names) => {
+    names = names.filter(Boolean); const keys = names.map(base), e = out.find(o => film(o.it) === film(x) && o.it.id[0] !== x.id[0] && near(o.it.year, x.year) && o.keys.some(k => keys.includes(k)));
+    if (e) { e.names.push(...names); e.keys.push(...keys); if (x.ids.tmdb && !e.it.ids.tmdb) e.it = { ...e.it, ids: { ...e.it.ids, tmdb: x.ids.tmdb } }; } else if (!out.some(o => o.it.id === x.id)) out.push({ it: x, names, keys });
+  };
+  src.shows.forEach(x => add(x, [x.title])); src.tds.forEach(x => add(x, [x.title, x.orig])); src.films.forEach(x => add(x, [x.title, x.orig]));
+  const seen = new Set();
+  src.mal.forEach(g => {
+    const names = [g.title, ...Object.values(g.titles), ...(g.other || [])].filter(Boolean), keys = names.map(base), id = film(g) + keys[0]; if (seen.has(id)) return; seen.add(id);
+    let hits = out.filter(o => film(o.it) === film(g) && (film(g) ? near(o.it.year, g.year) : o.it.kind === 'anime') && o.keys.some(k => keys.includes(k)));
+    hits.filter(o => o.it.id[0] === 'x').forEach(x => { const twin = hits.find(o => o.it.id[0] === 't' && near(o.it.year, x.it.year)); if (twin) { twin.names.push(...x.names); out.splice(out.indexOf(x), 1); hits = hits.filter(o => o !== x); } });
+    if (!hits.length) return out.push({ it: g, names, keys });
+    const plain = Object.fromEntries(Object.entries(g.titles).map(([k, t]) => [k, seasonOf(t).base]));
+    hits.forEach(o => { o.names.push(...names); if (!film(o.it) && !o.it.titles) o.it = { ...o.it, titles: plain, ...(seasonOf(g.title).season === 1 ? { mal: { 1: g.mal } } : {}) }; });
+  });
+  const list = out.filter(o => !kind || o.it.kind === kind).map((o, n) => ({ ...o.it, names: [...new Set(o.names)], fit: nameScore(q, o.names), n }));
+  list.sort((a, b) => b.fit - a.fit || (b.kind === 'anime') - (a.kind === 'anime') || a.n - b.n);
+  const good = list.filter(x => x.fit > 0); return good.length > 2 ? good : [...good, ...list.filter(x => !x.fit).slice(0, 6)]; // loose matches only when there is little else, for misspellings
+}
 const RealApi = (() => {
   const TM = 'https://api.tvmaze.com', TD = 'https://api.themoviedb.org/3', JK = 'https://api.jikan.moe/v4', GENRES = TMDB_GENRES, fromShow = showToItem, fromMovie = m => movieToItem(m, local.country);
   const TD2 = 'https://api.tmdb.org/3'; let tdHost = TD;
@@ -68,6 +95,20 @@ const RealApi = (() => {
     for (let i = 0; i < n; i++) ok.forEach(l => l[i] && out.push(l[i])); // alternate the two sources
     return out.filter(x => !kind || x.kind === kind).sort((a, b) => (plainTitle(b.title) === exact) - (plainTitle(a.title) === exact));
   }
+  // Search while typing. show() gets the list each time another source has answered.
+  async function find(q, kind, show) {
+    const src = { shows: [], tds: [], films: [], mal: [] }, film = kind === 'movie', enc = encodeURIComponent(q); let bad = null, good = 0;
+    const run = (name, p) => p.then(l => { src[name] = l; good++; if (l.length) show(joinFound(q, kind, src)); }).catch(e => { bad = bad || e; }), jobs = [];
+    if (!film) jobs.push(run('shows', tm('/search/shows?q=' + enc).then(r => (r || []).map(x => fromShow(x.show)))));
+    if (!film && key()) jobs.push(run('tds', td('/search/tv', { query: q }).then(r => r.results.slice(0, 15).map(t => ({ ...fromTdTv(t), orig: t.original_name })))));
+    if ((!kind || film) && key()) jobs.push(run('films', td('/search/movie', { query: q }).then(r => r.results.slice(0, 15).map(m => ({ ...fromMovie(m), orig: m.original_title })))));
+    if (kind !== 'tv' && q.length > 2) jobs.push(run('mal', jk('/anime?sfw=true&limit=15&q=' + enc).then(r => (r ? r.data : []).filter(a => /^(TV|ONA|OVA|Movie)$/.test(a.type)).map(malItem))));
+    await Promise.all(jobs); if (!good && bad) throw bad;
+    // Anime known only to MyAnimeList so far: look for it in the episode list under its Japanese name.
+    const lost = film ? [] : joinFound(q, kind, src).filter(x => x.id.startsWith('ma') && x.kind === 'anime' && x.fit).slice(0, 3);
+    await Promise.all(lost.map(async x => { try { for (const n of new Set([x.titles.romaji, x.titles.en].map(t => seasonOf(t).base))) { const hit = (await tm('/search/shows?q=' + encodeURIComponent(n)) || []).find(r => plainTitle(r.show.name) === plainTitle(n)); if (hit) { if (!src.shows.some(s => s.id === 'tv' + hit.show.id)) src.shows.push(fromShow(hit.show)); return; } } } catch (e) { } }));
+    return joinFound(q, kind, src);
+  }
   // Turns a copied web address into a title.
   async function fromUrl(u) {
     let m;
@@ -132,10 +173,11 @@ const RealApi = (() => {
   }
   // Films from the last four months that a subscription in your country has now.
   const ott = async c => (await td('/discover/movie', { watch_region: c, with_watch_monetization_types: 'flatrate', sort_by: 'popularity.desc', 'primary_release_date.gte': localDay(Date.now() - 120 * 864e5), 'primary_release_date.lte': localDay(Date.now()) })).results.map(fromMovie);
+  const malItem = a => { const from = (a.aired && a.aired.from || '').slice(0, 10); return { id: 'ma' + a.mal_id, mal: a.mal_id, kind: a.type === 'Movie' ? 'movie' : 'anime', title: a.title_english || a.title, titles: { en: a.title_english || a.title, romaji: a.title, ja: a.title_japanese || '' }, other: a.title_synonyms || [], year: a.year || +from.slice(0, 4) || 0, premiered: from, waiting: a.status === 'Not yet aired', siteRating: a.score || 0, ids: {}, genres: [], img: a.images && a.images.jpg ? a.images.jpg.large_image_url || a.images.jpg.image_url : '' }; };
   // One anime season from MyAnimeList, new seasons of older shows included, most followed first.
   async function season(year, name, page) {
     const r = await jk('/seasons/' + year + '/' + name + '?sfw=true&page=' + (page || 1)); if (!r) return { list: [], more: false };
-    return { more: !!(r.pagination && r.pagination.has_next_page), list: r.data.filter(a => !['Music', 'PV', 'CM'].includes(a.type)).sort((a, b) => (b.members || 0) - (a.members || 0)).map(a => ({ id: 'ma' + a.mal_id, mal: a.mal_id, kind: a.type === 'Movie' ? 'movie' : 'anime', title: a.title_english || a.title, titles: { en: a.title_english || a.title, romaji: a.title, ja: a.title_japanese || '' }, year: a.year || year, premiered: (a.aired && a.aired.from || '').slice(0, 10), waiting: a.status === 'Not yet aired', siteRating: a.score || 0, ids: {}, genres: [], img: a.images && a.images.jpg ? a.images.jpg.large_image_url || a.images.jpg.image_url : '' })) };
+    return { more: !!(r.pagination && r.pagination.has_next_page), list: r.data.filter(a => !['Music', 'PV', 'CM'].includes(a.type)).sort((a, b) => (b.members || 0) - (a.members || 0)).map(a => ({ ...malItem(a), year: a.year || year })) };
   }
   const trending = async () => (await td('/trending/all/week')).results.filter(x => x.media_type === 'movie' || x.media_type === 'tv').map(x => x.media_type === 'movie' ? fromMovie(x) : fromTdTv(x));
   // Films and new series that came out in the last month, or come in the next two.
@@ -155,7 +197,7 @@ const RealApi = (() => {
   // Which season of which show each anime entry is. Read only while importing from Simkl; about 3.5 MB.
   const animeMap = async () => { const r = await fetch('https://raw.githubusercontent.com/Anime-Lists/anime-lists/master/anime-list-master.xml'); if (!r.ok) throw new Error('The anime season list did not answer.'); return r.text(); };
   const checkKey = async () => { await td('/configuration'); return true; };
-  return { get, search, fromUrl, animeTitles, recs, browse, today, theatres, ott, trending, newNext, season, ask, watch, animeMap, checkKey, hasMovies: () => !!key(), genres: [...new Set(Object.values(GENRES))].sort() };
+  return { get, search, find, fromUrl, animeTitles, recs, browse, today, theatres, ott, trending, newNext, season, ask, watch, animeMap, checkKey, hasMovies: () => !!key(), genres: [...new Set(Object.values(GENRES))].sort() };
 })();
 
-if (typeof module !== 'undefined') module.exports = { RealApi };
+if (typeof module !== 'undefined') module.exports = { RealApi, joinFound, nameScore };

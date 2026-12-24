@@ -79,3 +79,12 @@ test('suggestions come from completed, planned and watching only, and never repe
 test('anime seasons follow the calendar', () => {
   assert.deepEqual(core.animeSeasons(new Date(2026, 11, 24)).map(x => x.label), ['Fall 2026', 'Winter 2027', 'Summer 2026', 'Spring 2026', 'Winter 2026', 'Fall 2025']); assert.equal(core.animeSeasons(new Date(2027, 0, 1))[0].key, '2027-winter');
 });
+
+test('search joins English and Japanese names, and finds parts of a name', () => {
+  const { joinFound, nameScore } = api, X = (id, title, kind, year, o) => ({ id, title, kind, year, ids: {}, ...o });
+  const mal = (n, en, romaji, o) => ({ id: 'ma' + n, mal: n, kind: 'anime', title: en, titles: { en, romaji, ja: '' }, other: [], year: 2013, ids: {}, ...o });
+  const src = { shows: [X('tv1', 'Shingeki no Umi', 'anime', 2013), X('tv5', 'Sea News', 'tv', 1990), X('tv6', 'Unrelated', 'tv', 2001)], tds: [X('x9', 'Attack on Sea', 'anime', 2013, { ids: { tmdb: 9 } }), X('x8', 'Attack on Sea', 'tv', 2025)], films: [X('mv3', 'Attack on Sea: The Film', 'movie', 2015)], mal: [mal(1, 'Attack on Sea', 'Shingeki no Umi'), mal(2, 'Attack on Sea Season 2', 'Shingeki no Umi Season 2'), mal(7, 'Attack School', 'Kougeki Gakkou')] };
+  const l = joinFound('attack on sea', '', src); assert.deepEqual(l.map(x => x.id), ['tv1', 'x8', 'mv3']); assert.equal(l[0].titles.en, 'Attack on Sea'); assert.deepEqual(l[0].mal, { 1: 1 });
+  assert.ok(joinFound('attack', 'anime', src).map(x => x.id).join() === 'tv1,ma7'); assert.equal(joinFound('shingeki', '', src)[0].id, 'tv1');
+  assert.deepEqual([nameScore('dem sla', ['Demon Slayer']), nameScore('slay', ['Demon Slayer']), nameScore('ayer', ['Demon Slayer']), nameScore('zzz', ['Demon Slayer'])], [3, 3, 2, 0]);
+});
