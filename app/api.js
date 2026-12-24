@@ -2,6 +2,7 @@
    Extra anime names: Jikan. All calls go straight from the phone to these services. */
 const RealApi = (() => {
   const TM = 'https://api.tvmaze.com', TD = 'https://api.themoviedb.org/3', JK = 'https://api.jikan.moe/v4', GENRES = TMDB_GENRES, fromShow = showToItem, fromMovie = m => movieToItem(m, local.country);
+  const TD2 = 'https://api.tmdb.org/3'; let tdHost = TD;
   const key = () => (typeof local !== 'undefined' && local.tmdb) || '';
   const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -22,7 +23,7 @@ const RealApi = (() => {
     for (let n = 0; ; n++) {
       let r;
       try { r = await paced(name, max, per, () => fetch(url, opt)); }
-      catch (e) { throw new Error('No connection to ' + name + '. Check your internet and try again.'); }
+      catch (e) { throw Object.assign(new Error('No connection to ' + name + '. Check your internet and try again.'), { offline: true }); }
       if (r.status === 404) return null;
       if ((r.status === 429 || r.status >= 500) && n < 3) { await sleep(2000 * 2 ** n); continue; }
       if (r.status === 401 && name === 'TMDB') throw new Error('TMDB did not accept your key. Check it in You, then Setup.');
@@ -36,7 +37,8 @@ const RealApi = (() => {
     const k = key(); if (!k) throw Object.assign(new Error('Add your free TMDB key first.'), { needKey: true });
     const u = new URLSearchParams(q || {}), bearer = k.length > 40; // the long token goes in a header, the short key in the address
     if (!bearer) u.set('api_key', k);
-    return getJSON('TMDB', 30, 1000, TD + p + '?' + u, bearer ? { headers: { Authorization: 'Bearer ' + k } } : undefined);
+    const at = base => getJSON('TMDB', 30, 1000, base + p + '?' + u, bearer ? { headers: { Authorization: 'Bearer ' + k } } : undefined);
+    return at(tdHost).catch(e => { if (!e.offline) throw e; const other = tdHost === TD ? TD2 : TD; return at(other).then(v => { tdHost = other; return v; }); }); // some Indian networks block TMDB's main address, so its second one is tried
   }
   const fromTdTv = t => ({ id: 'x' + t.id, kind: (t.origin_country || []).includes('JP') && (t.genre_ids || []).includes(16) ? 'anime' : 'tv', title: t.name, year: t.first_air_date ? +t.first_air_date.slice(0, 4) : 0,
     genres: (t.genre_ids || []).map(g => GENRES[g]).filter(Boolean), img: t.poster_path ? TMDB_IMG + t.poster_path : '', summary: t.overview || '', siteRating: Math.round((t.vote_average || 0) * 10) / 10, ids: { tmdb: t.id } });

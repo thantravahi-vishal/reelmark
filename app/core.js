@@ -340,6 +340,8 @@ function readScrobble(b) {
   return { type: e != null ? 'episode' : b.type === 'episode' || b.type === 'show' ? 'episode' : 'movie', title: String(b.title), year: num(b.year), s: e != null && s == null ? 1 : s, e, ...(b.name ? { name: String(b.name).slice(0, 80) } : {}), ids: { imdb: b.imdb, tvdb: num(b.tvdb), tmdb: num(b.tmdb) } };
 }
 const plainTitle = s => String(s || '').normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f]/g, '').replace(/&/g, 'and').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+// Streaming services add notes to a title: "Night Film (Telugu)", "Night Film [4K UHD]", "Night Film (Hindi Dubbed)".
+const bareTitle = t => { let s = String(t || ''), was; do { was = s; s = s.replace(/\s*[([][^()[\]]*\b(telugu|hindi|tamil|malayalam|kannada|bengali|marathi|english|japanese|korean|dubbed|dub|sub|subtitled|version|4k|uhd|hdr|hd|extended|uncut|director'?s cut)\b[^()[\]]*[)\]]\s*$/i, ''); } while (s !== was); return s.trim() || String(t || ''); };
 function findItem(state, q) {
   const all = Object.values(state.items).filter(i => (q.type === 'movie') === isMovie(i)), ids = q.ids || {};
   return all.find(i => ['imdb', 'tvdb', 'tmdb'].some(k => ids[k] && i.ids && String(i.ids[k]) === String(ids[k]))) ||
@@ -359,4 +361,4 @@ function applyScrobble(state, q, ts) {
   return !e ? null : epKey(e) in currentSeen(it) ? it : mark(it, [epKey(e)], ts, Date.now());
 }
 
-if (typeof module !== 'undefined') module.exports = { reportedEp, sharedList, shortImg, fullImg, CATALOGUE, epLabel, schedule, progress, newState, nextEp, upcomingEp, progress, mark, unmark, startRewatch, events, stats, mergeStates, schedule, makeICS, makeListCSV, makeHistoryCSV, makeRSS, shareProfile, compareWith, rankRecs, malPlan, malApply, readScrobble, findItem, applyScrobble, matchesRules, listItems, sortItems, plainTitle, epKey, epTime, isMovie, activeRewatch, titleOf, localDay, touch, seedsOf, isCaughtUp, streaks, DAY };
+if (typeof module !== 'undefined') module.exports = { bareTitle, reportedEp, sharedList, shortImg, fullImg, CATALOGUE, epLabel, schedule, progress, newState, nextEp, upcomingEp, progress, mark, unmark, startRewatch, events, stats, mergeStates, schedule, makeICS, makeListCSV, makeHistoryCSV, makeRSS, shareProfile, compareWith, rankRecs, malPlan, malApply, readScrobble, findItem, applyScrobble, matchesRules, listItems, sortItems, plainTitle, epKey, epTime, isMovie, activeRewatch, titleOf, localDay, touch, seedsOf, isCaughtUp, streaks, DAY };

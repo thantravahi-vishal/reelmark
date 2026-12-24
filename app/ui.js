@@ -8,7 +8,7 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => '&#' + c.ch
 class Raw { constructor(s) { this.s = s; } toString() { return this.s; } }
 const raw = s => new Raw(s), put = v => v instanceof Raw ? v.s : Array.isArray(v) ? v.map(put).join('') : v === false || v == null ? '' : esc(v);
 const h = (p, ...v) => raw(p.reduce((a, x, i) => a + put(v[i - 1]) + x));
-const ICON = { home: 'M4 11 12 4l8 7v9h-6v-6h-4v6H4z', cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', find: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM20 20l-4.8-4.8', lists: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', you: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21c1-5 4-6 8-6s7 1 8 6', back: 'M15 5l-7 7 7 7', check: 'M5 12.5l4.5 4.5L19 7.5', heart: 'M12 20C5 15 3 12 3 8.500A4.500 4.500 0 0 1 12 7a4.500 4.500 0 0 1 9 1.500C21 12 19 15 12 20z', share: 'M12 15V4M8 7l4-4 4 4M6 11H5v9h14v-9h-1', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', plus: 'M12 5v14M5 12h14', more: 'M5 12h.01M12 12h.01M19 12h.01', paste: 'M8 5H6v15h12V5h-2M9 3h6v4H9z' };
+const ICON = { home: 'M4 11 12 4l8 7v9h-6v-6h-4v6H4z', cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', find: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM20 20l-4.8-4.8', lists: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', you: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21c1-5 4-6 8-6s7 1 8 6', back: 'M15 5l-7 7 7 7', check: 'M5 12.5l4.5 4.5L19 7.5', heart: 'M12 20C5 15 3 12 3 8.500A4.500 4.500 0 0 1 12 7a4.500 4.500 0 0 1 9 1.500C21 12 19 15 12 20z', share: 'M12 15V4M8 7l4-4 4 4M6 11H5v9h14v-9h-1', again: 'M19 12a7 7 0 1 1-2-5M19 3v5h-5', close: 'M6 6l12 12M18 6 6 18', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', plus: 'M12 5v14M5 12h14', more: 'M5 12h.01M12 12h.01M19 12h.01', paste: 'M8 5H6v15h12V5h-2M9 3h6v4H9z' };
 const icon = n => raw(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[n]}"/></svg>`);
 // Anime first, then movies, then TV. Sorting is stable, so the order inside each kind stays.
 const kindRank = i => Object.keys(KINDS).indexOf(i.kind), animeFirst = (list, of = x => x) => list.slice().sort((a, b) => kindRank(of(a)) - kindRank(of(b)));
@@ -74,16 +74,15 @@ function viewHome() {
     ${!Api.hasMovies() ? keyCard() : ''}`;
   const next = schedule(S, t, t + 120 * DAY, ['watching', 'plan', 'done'])[0];
   const up = all.filter(i => !isMovie(i) && (i.list === 'watching' || activeRewatch(i))).map(i => ({ i, e: nextEp(i, t) })).filter(x => x.e).sort((a, b) => lastSeen(b.i) - lastSeen(a.i));
-  const missed = animeFirst(up.filter(x => epTime(x.e) > t - 14 * DAY), x => x.i), queue = animeFirst([...up, ...all.filter(i => isMovie(i) && activeRewatch(i)).map(i => ({ i }))].sort((a, b) => leftOf(a.i) - leftOf(b.i)), x => x.i); // anime first, then whatever is closest to finished
+  const queue = animeFirst([...up, ...all.filter(i => isMovie(i) && activeRewatch(i)).map(i => ({ i }))].sort((a, b) => leftOf(a.i) - leftOf(b.i)), x => x.i); // anime first, then whatever is closest to finished
   const soon = schedule(S, t, t + 14 * DAY).slice(next ? 1 : 0, 9), recent = events(S).filter(e => e.ts).slice(0, 10);
-  return h`${oldHelper() ? h`<div class="panel"><p>Your Google script needs an update before iPhone history can arrive.</p><a class="btn soft" href="#setup">Show me how</a></div>` : ''}${next ? hero(next) : ''}
+  return h`${oldHelper() ? h`<div class="panel"><p>Your Google script needs an update before iPhone history can arrive.</p><a class="btn soft" href="#setup">Show me how</a></div>` : ''}${next ? hero(next) : ''}${freshRow()}
+  ${recent.length ? h`<div class="head"><h2>Recently watched</h2><a href="#history">Full history</a></div><div class="shelf">${recent.map(e => card(e.it, fmtDay(e.ts), e.ep ? epLabel(e.ep) : ''))}</div>` : ''}
   <h2>Up next</h2>${queue.length ? h`<div class="queue">${queue.slice(0, ui.moreUp ? 200 : 6).map(x => ticket(x.i, x.e))}</div>` : h`<p class="dim">You are caught up on everything you are watching.</p>`}
   ${queue.length > 6 && !ui.moreUp ? h`<button class="btn soft" style="margin-top:12px" data-do="set" data-k="moreUp" data-v="1">Show all ${queue.length}</button>` : ''}
-  ${missed.length ? h`<h2>New episodes you missed</h2><div class="shelf">${missed.map(x => card(x.i, 'Aired ' + fmtDay(epTime(x.e)), epLabel(x.e)))}</div>` : ''}
   ${soon.length ? h`<h2>Coming up for you</h2><div class="shelf">${soon.map(x => card(x.it, fmtDay(x.t) + (x.allDay ? '' : ', ' + fmtTime(x.t)), x.ep ? epLabel(x.ep) : 'Release'))}</div>` : ''}
   <h2>In theatres</h2><div id="theatres" class="shelf"><p class="dim">Loading…</p></div>
-  <h2>New on TV today</h2><div id="today" class="shelf"><p class="dim">Loading…</p></div>
-  ${recent.length ? h`<h2>Recently watched</h2><div class="shelf">${recent.map(e => card(e.it, fmtDay(e.ts), e.ep ? epLabel(e.ep) : ''))}</div><a href="#history">Full history</a>` : ''}`;
+  <h2>New on TV today</h2><div id="today" class="shelf"><p class="dim">Loading…</p></div>`;
 }
 const lastSeen = i => Math.max(i.added || 0, ...Object.values(currentSeen(i)));
 const keyCard = () => h`<div class="panel" style="margin-top:14px"><h3>Turn on movies and recommendations</h3><p>TV and anime work right away. Movies, charts and recommendations need a free TMDB key, which takes about two minutes to get.</p><a class="btn" href="#setup">Add the key</a></div>`;
@@ -94,7 +93,7 @@ function clock(t) { let s = Math.max(0, Math.floor((t - now()) / 1000)); const p
 setInterval(() => document.querySelectorAll('[data-t]').forEach(e => { e.innerHTML = clock(+e.dataset.t); }), 1000);
 function ticket(it, e) {
   const p = progress(it, now()), left = p.aired - p.seen;
-  return h`<div class="ticket"><a href="#t-${it.id}" tabindex="-1" aria-hidden="true" style="display:block">${poster(it)}</a><a class="t" href="#t-${it.id}"><b>${T(it)}</b>${e ? h`${epLabel(e)}${e.name ? ' · ' + e.name : ''}` : 'Movie'}<br><small>${activeRewatch(it) ? 'Rewatching' + (e ? ', ' : '') : ''}${e ? left === 1 ? '1 left' : left + ' left' : ''}</small>${e ? h`<div class="meter"><i style="width:${p.aired ? p.seen / p.aired * 100 : 0}%"></i></div>` : ''}</a>
+  return h`<div class="ticket"><a href="#t-${it.id}" tabindex="-1" aria-hidden="true" style="display:block">${poster(it)}</a><a class="t" href="#t-${it.id}"><b>${T(it)}</b>${e ? h`${epLabel(e)}${e.name ? ' · ' + e.name : ''}` : 'Movie'}<br><small>${activeRewatch(it) ? 'Rewatching' + (e ? ', ' : '') : ''}${e ? left === 1 ? '1 left' : left + ' left' : ''}${e && epTime(e) > now() - 14 * DAY ? h` · <b class="new">New, aired ${fmtDay(epTime(e))}</b>` : ''}</small>${e ? h`<div class="meter"><i style="width:${p.aired ? p.seen / p.aired * 100 : 0}%"></i></div>` : ''}</a>
   <button class="stub" data-do="tear" data-id="${it.id}" data-ep="${e ? epKey(e) : 'm'}" aria-label="Mark ${T(it)} ${e ? epLabel(e) : ''} as watched">${icon('check')}</button></div>`;
 }
 async function fill(sel, job, draw) { try { const r = await job(), el = $(sel); if (el) el.innerHTML = r.length ? h`${r.map(draw)}`.s : '<p class="dim">Nothing to show right now.</p>'; } catch (e) { const el = $(sel); if (el) el.innerHTML = e.needKey ? '<p class="dim">Movies need your free TMDB key. <a href="#setup">Add it in Setup</a>.</p>' : h`<p class="dim">${e.message}</p>`.s; } }
@@ -442,18 +441,45 @@ const HELPER = 2, oldHelper = () => !DEMO && !!local.helper && !!local.lastSync 
 const updateSteps = () => h`<ol class="steps"><li><button class="btn soft" data-do="copyscript">Copy the latest helper script</button></li><li>Open your project at <a href="https://script.google.com/home" target="_blank" rel="noopener">script.google.com</a>, paste it over the old script and save.</li><li>Choose startEmails at the top and press Run.</li><li>Choose Deploy, Manage deployments, the pencil, Version: New version, Deploy.</li><li><button class="btn soft" data-do="sync">Check again</button></li></ol>`;
 const oldPanel = () => oldHelper() ? h`<div class="panel" id="old"><h3>Your Google script is an older version</h3><p>Until it is updated, watch history from your iPhone may not arrive here.</p>${updateSteps()}</div>` : '';
 async function syncNow(quiet) {
-  if (!local.helper || local.expired || syncing || importing) return; syncing = true; const mineIs = local.token;
+  if (!local.helper || local.expired || syncing || importing) return; syncing = true; const mineIs = local.token, had = seenKeys(), first = !local.lastSync; let got = null; paintFresh();
   try {
     let r = await helper('pull'); if (r.state) { const was = JSON.stringify(S.items); S = mergeStates(S, r.state); if (JSON.stringify(S.items) !== was && !busyTyping()) render(); } // show what is new before the slower saving
     for (let n = 0; n < 4; n++) { if (r.state) S = mergeStates(S, r.state); r = await helper('push', { rev: r.rev, state: S, cfg: { tmdb: local.tmdb || '', country: local.country, site: location.origin + location.pathname } }); if (!r.conflict) break; }
     if (r.conflict) throw new Error('Another device was saving at the same time. Try again.');
-    if (r.inbox && r.inbox.length) await takeInbox(r.inbox);
-    if (r.pushKey) local.pushKey = r.pushKey; if (r.me) local.me = r.me; local.lastSync = now(); saveLocal(); await flush(); if (!quiet) toast('Synced'); if (!busyTyping()) render(); return true;
-  } catch (e) { if (/no longer valid/.test(e.message) && local.me && local.token === mineIs) { local.expired = true; saveLocal(); toast('You were logged out on this device. Log in again in Setup.'); render(); } else if (!quiet) toast(e.message); return false; } finally { syncing = false; }
+    got = r.inbox && r.inbox.length ? await takeInbox(r.inbox) : { lost: [], waiting: 0, why: '' };
+    const names = events(S).filter(e => !had.has(e.it.id + ':' + e.key)).map(e => T(e.it) + (e.ep ? ' ' + epLabel(e.ep) : ''));
+    local.news = { ...(local.news || {}), now: first ? 0 : names.length, waiting: got.waiting, why: got.why, lost: [...((local.news || {}).lost || []), ...got.lost].slice(-10) }; if (names.length && !first) Object.assign(local.news, { at: now(), names: names.slice(0, 3), n: names.length });
+    if (r.pushKey) local.pushKey = r.pushKey; if (r.me) local.me = r.me; local.lastSync = now(); saveLocal(); syncErr = ''; await flush(); if (!quiet) toast('Synced'); if (!busyTyping()) render(); return true;
+  } catch (e) { syncErr = e.message; if (/no longer valid/.test(e.message) && local.me && local.token === mineIs) { local.expired = true; saveLocal(); toast('You were logged out on this device. Log in again in Setup.'); render(); } else if (!quiet) toast(e.message); return false; } finally { syncing = false; paintFresh(); }
 }
+/* What arrived, and a button to look again. Refresh collects what Scriptable has already sent; it cannot start Scriptable. */
+let syncErr = '';
+const seenKeys = () => new Set(events(S).map(e => e.it.id + ':' + e.key));
+function freshRow() {
+  if (DEMO || !local.helper) return ''; const n = local.news || {};
+  return h`<div id="fresh"><div class="fresh"><span><b>${syncing ? 'Checking…' : syncErr ? 'Could not check' : local.lastSync ? 'Checked ' + fmtTime(local.lastSync) + (n.now ? ', ' + n.now + ' new' : ', nothing new') : 'Not checked yet'}</b><small>${syncErr && !syncing ? syncErr : n.names ? 'Last added ' + fmtDay(n.at) + ', ' + fmtTime(n.at) + ': ' + n.names.join(', ') + (n.n > n.names.length ? ' and ' + (n.n - n.names.length) + ' more' : '') : 'New viewings from Scriptable show up here.'}</small></span><button class="btn soft" data-do="refresh" ${raw(syncing ? 'disabled' : '')}>${icon('again')}Refresh</button></div>
+  ${n.waiting ? h`<p class="note"><b>${n.waiting} waiting to be added.</b> ${n.why}</p>` : ''}${(n.lost || []).map((x, i) => h`<div class="fresh"><span><b>${x.title}</b><small>${x.what}. It could not be matched, so it is not marked.</small></span><button class="btn soft" data-do="findlost" data-v="${i}">Find it</button><button class="btn soft" data-do="droplost" data-v="${i}" aria-label="Dismiss ${x.title}">${icon('close')}</button></div>`)}</div>`;
+}
+function paintFresh() { const el = $('#fresh'); if (el) el.outerHTML = freshRow(); }
 const busyTyping = () => !!document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
 // Things a media player reported that are not in the library yet.
-async function takeInbox(list) { const done = [], lost = new Set(); for (const q of list) { try { if (!applyScrobble(S, q, q.ts)) { const hit = (q.ids && q.ids.imdb && q.type === 'movie' && await Api.fromUrl(q.ids.imdb)) || (await Api.search(q.title, q.type === 'movie' ? 'movie' : '')).filter(x => isMovie(x) === (q.type === 'movie')).sort((a, b) => (plainTitle(b.title) === plainTitle(q.title)) - (plainTitle(a.title) === plainTitle(q.title)))[0]; if (!hit) lost.add(q.title); else { const it = await Api.get(hit.id), own = S.items[it.id] || Object.assign(it, { added: now(), seen: {} }), p = isMovie(own) ? null : q.e == null ? nextEp(own, now()) : reportedEp(own, q), e = isMovie(own) ? 'm' : p && epKey(p); if (e) { S.items[own.id] = own; if (!(e in currentSeen(own))) mark(own, [e], q.ts); } else lost.add(q.title); } } done.push(q.ts); } catch (e) { if (!e.needKey) break; } } if (done.length) { await helper('clearInbox', { ts: done }); save(); } if (lost.size) toast('Not found, so not marked: ' + [...lost].slice(0, 4).join(', ')); }
+async function takeInbox(list) {
+  const done = [], out = { lost: [], waiting: 0, why: '' };
+  for (const raw of list) {
+    const q = { ...raw, title: bareTitle(raw.title) }, film = q.type === 'movie', name = plainTitle(q.title);
+    try {
+      if (!applyScrobble(S, raw, q.ts) && !applyScrobble(S, q, q.ts)) {
+        if (film && !Api.hasMovies()) throw Object.assign(new Error('Films need your free TMDB key on this device. Add it in Setup.'), { needKey: true });
+        const hit = (q.ids && q.ids.imdb && film && await Api.fromUrl(q.ids.imdb)) || (await Api.search(q.title, film ? 'movie' : '')).filter(x => isMovie(x) === film).sort((a, b) => (plainTitle(b.title) === name) - (plainTitle(a.title) === name))[0];
+        const it = hit && await Api.get(hit.id), own = it && (S.items[it.id] || Object.assign(it, { added: now(), seen: {} })), p = !own || isMovie(own) ? null : q.e == null ? nextEp(own, now()) : reportedEp(own, q), e = own && (isMovie(own) ? 'm' : p && epKey(p));
+        if (e) { S.items[own.id] = own; if (!(e in currentSeen(own))) mark(own, [e], q.ts); } else out.lost.push({ title: q.title, what: film ? 'Movie' : q.s != null && q.e ? 'S' + q.s + ' E' + q.e : 'Episode', at: q.ts });
+      }
+      done.push(q.ts);
+    } catch (e) { if (e.notFound) { out.lost.push({ title: q.title, what: film ? 'Movie' : 'Episode', at: q.ts }); done.push(q.ts); continue; } out.waiting++; out.why = e.message; } // kept, and tried again next time
+  }
+  if (done.length) { await flush(); await helper('clearInbox', { ts: done }); save(); }
+  return out;
+}
 async function malSync() {
   toast('Reading MyAnimeList…'); const r = await helper('malList'), p = malPlan(S, r.list, now());
   for (let i = 0; i < p.push.length; i += 50) { toast('Updating MyAnimeList, ' + i + ' of ' + p.push.length); await helper('malUpdate', { items: p.push.slice(i, i + 50) }); }
@@ -539,6 +565,9 @@ const DO = {
   dl(d) { const t = now(), day = localDay(t); ({ json: () => download('reelmark-backup-' + day + '.json', JSON.stringify(S), 'application/json'), lists: () => download('reelmark-lists-' + day + '.csv', '\ufeff' + makeListCSV(Object.values(S.items).filter(i => i.list), t), 'text/csv'), history: () => download('reelmark-history-' + day + '.csv', '\ufeff' + makeHistoryCSV(S), 'text/csv'), rss: () => download('reelmark-history.rss', makeRSS(S, t), 'application/rss+xml'), ics: () => download('reelmark-calendar.ics', makeICS(S, t), 'text/calendar') })[d.v](); },
   copyfeed(d) { copy(local.helper + '?k=' + local.token + '&f=' + d.v, d.v === 'ical' ? 'Copied. On iPhone: Calendar, Calendars, Add Calendar, Add Subscription Calendar.' : 'Link copied'); },
   async copyscript() { const r = await fetch('google-helper.txt'); if (!r.ok) throw new Error('The script did not load. Try again.'); copy(await r.text(), 'Script copied'); },
+  async refresh() { if (await syncNow(true) === true) toast(local.news.now ? plural(local.news.now, 'viewing') + ' added' : 'Nothing new'); },
+  findlost(d) { const x = local.news.lost.splice(+d.v, 1)[0]; saveLocal(); ui.find = x.title; location.hash = '#discover'; },
+  droplost(d) { local.news.lost.splice(+d.v, 1); saveLocal(); paintFresh(); },
   sync() { syncNow(); }, async backupnow() { try { await syncNow(true); await helper('backup'); toast('Backup saved to your Drive and emailed'); } catch (e) { toast(e.message); } },
   async mallogin() { try { const r = await helper('malLogin'); dialog(h`<h2>Connect MyAnimeList</h2><p>Sign in on MyAnimeList and allow access. When it says you are connected, come back here and tap Sync MyAnimeList now.</p><div class="row end"><a class="btn" href="${/^https:/.test(r.url) ? r.url : '#setup'}" target="_blank" rel="noopener">Open MyAnimeList</a></div>`); } catch (e) { toast(e.message); } },
   async malsync() { try { await malSync(); } catch (e) { toast(e.message); } },
