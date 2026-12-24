@@ -6,5 +6,7 @@ sed -i 's|<!--demo-->|<script src="demo.js"></script>|; /manifest.webmanifest/d'
 { cat helper/helper.gs helper/push.gs helper/people.gs; printf '\n/* ---------- shared with the app ---------- */\n'; cat app/core.js app/sweep.js | grep -v '^if (typeof module'; } > dist/google-helper.txt
 cp dist/google-helper.txt dist/app/
 (cd tracker && python3 -m zipfile -c ../dist/app/reelmark-tracker.zip *)
+cp iphone/head.js dist/app/reelmark.meta.js
+{ cat iphone/head.js; echo '(() => {'; cat tracker/services.js iphone/main.js; echo '})();'; } > dist/app/reelmark.user.js
 (cd dist/app && python3 -m zipfile -c ../reelmark-app.zip *)
 rm -rf docs; cp -r dist/app docs; touch docs/.nojekyll # GitHub Pages serves docs/
