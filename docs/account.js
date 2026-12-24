@@ -21,13 +21,14 @@ function takeLink() {
 
 const passField = (label, auto) => h`<label class="field">${label}<input id="a-pass" type="password" autocomplete="${auto}" minlength="8" maxlength="200" required></label><label class="tick"><input type="checkbox" data-show="a-pass">Show password</label>`;
 const nameField = value => h`<label class="field">Username<input id="a-name" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="20" value="${value || ''}" required></label>`;
+const WALL = [0, 120, 61, 23, 15, 71, 5, 39, 29, 11]; // drawn posters picked to look different from each other
 function viewLogin() {
   if (connected()) return h`<div class="panel"><h3>You are logged in${local.me && local.me.name ? ' as ' + local.me.name : ''}</h3><p>${gate.mode === 'join' ? 'This invite is for someone else. Send it to them, or log out here first to use it on this device.' : 'Your library is already on this device.'}</p><a class="btn" href="#home">Open my library</a></div>`;
   const joining = gate.mode === 'join';
-  return h`<div class="login"><h1>${joining ? 'Create your account' : 'Log in to Reelmark'}</h1><p>${joining ? 'You were invited. Your library, notifications and history are your own.' : 'Your library follows you to every device you log in on.'}</p>
+  return h`<div class="entry"><div class="wall" aria-hidden="true"><div>${WALL.map(i => drawn({ id: 'w' + i, title: '' }))}</div></div><div class="login"><h1>${joining ? 'Create your account' : 'Log in to Reelmark'}</h1><p>${joining ? 'You were invited. Your library, notifications and history are your own.' : 'Your library follows you to every device you log in on.'}</p>
   <form data-form="${joining ? 'join' : 'login'}">${nameField(joining ? '' : local.me && local.me.name)}${passField(joining ? 'Password, 8 characters or more' : 'Password', joining ? 'new-password' : 'current-password')}
   ${joining ? h`<label class="field">Email for new anime episodes (optional)<input id="a-mail" type="email" autocomplete="email"></label>` : ''}<p class="error" id="a-err" role="alert"></p><button class="btn gold">${joining ? 'Create account' : 'Log in'}</button></form>
-  <div class="alt">${joining ? h`<button data-do="mode" data-v="login">I already have an account</button>` : ''}<button data-do="solo">Use without an account</button></div></div>`;
+  <div class="alt">${joining ? h`<button data-do="mode" data-v="login">I already have an account</button>` : ''}<button data-do="solo">Use without an account</button></div></div></div>`;
 }
 function accountPanel() {
   if (DEMO) return '';

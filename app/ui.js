@@ -31,11 +31,12 @@ function drawn(it) {
     `<circle cx="80" cy="96" r="52" fill="${c}"/>${[0, 1, 2, 3].map(i => `<path d="M-10 ${138 + i * 22}q22 -16 45 0t45 0 45 0 45 0V260H-10z" fill="${[b, c, d, b][i]}" opacity="${.95 - i * .1}"/>`).join('')}`,
     `<path d="M80 40 146 200H14z" fill="${b}"/><path d="M80 40 146 200H80z" fill="${c}"/><circle cx="80" cy="132" r="17" fill="${a}"/><circle cx="80" cy="132" r="7" fill="${d}"/>`,
     `<path d="M50 240V120a30 30 0 0 1 60 0V240z" fill="${b}"/><path d="M62 240V126a18 18 0 0 1 36 0V240z" fill="${a}"/><path d="M62 240 20 260H140L98 240z" fill="${d}"/><circle cx="${20 + r(5)}" cy="54" r="5" fill="${d}"/><circle cx="130" cy="${70 + r(2)}" r="4" fill="${d}"/><circle cx="110" cy="40" r="3" fill="${d}"/>`][k];
-  const words = T(it).split(' '), lines = ['']; words.forEach(w => { const l = lines.length - 1; if (lines[l] && (lines[l] + ' ' + w).length > 11) lines.push(w); else lines[l] = (lines[l] + ' ' + w).trim(); });
-  const long = Math.max(...lines.map(l => l.length)), fs = Math.min(26, 250 / Math.max(long, 6));
-  return raw(`<svg viewBox="0 0 160 240" preserveAspectRatio="xMidYMid slice" role="img" aria-label="${esc(T(it))}"><rect width="160" height="240" fill="${a}"/>${art}<g class="cap"><rect y="${236 - lines.slice(0, 4).length * fs * 1.02 - 10}" width="160" height="200" fill="${a}"/><g fill="${d}" font-family="Big Shoulders,Arial Narrow,sans-serif" font-weight="800" font-size="${fs}">${lines.slice(0, 4).map((l, i, x) => `<text x="12" y="${230 - (x.length - 1 - i) * fs * 1.02}">${esc(l)}</text>`).join('')}</g></g></svg>`);
+  const words = T(it).split(' '), lines = ['']; words.forEach(w => { const l = lines.length - 1; if (lines[l] && (lines[l] + ' ' + w).length > 12) lines.push(w); else lines[l] = (lines[l] + ' ' + w).trim(); });
+  const long = Math.max(...lines.map(l => l.length)), fs = Math.min(18, 190 / Math.max(long, 6));
+  return raw(`<svg viewBox="0 0 160 240" preserveAspectRatio="xMidYMid slice" role="img" aria-label="${esc(T(it))}"><rect width="160" height="240" fill="${a}"/>${art}<g class="cap"><rect y="${236 - lines.slice(0, 4).length * fs * 1.2 - 10}" width="160" height="200" fill="${a}"/><g fill="${d}" font-family="Dela Gothic One,Arial Black,sans-serif" font-size="${fs}">${lines.slice(0, 4).map((l, i, x) => `<text x="12" y="${230 - (x.length - 1 - i) * fs * 1.2}">${esc(l)}</text>`).join('')}</g></g></svg>`);
 }
 const poster = it => h`<span class="poster">${it.img && /^https:/.test(it.img) ? h`<img src="${it.img}" alt="" loading="lazy" data-id="${it.id}" data-title="${it.title}">` : drawn(it)}</span>`;
+const glow = it => h`<span class="glow" aria-hidden="true">${poster(it)}</span>`; // the poster as coloured light behind it
 addEventListener('error', e => { const i = e.target; if (i.tagName === 'IMG' && i.dataset.id) i.outerHTML = drawn({ id: i.dataset.id, title: i.dataset.title }).s; }, true);
 
 const mine = id => { const i = S.items[id]; return i && i.list ? i : null; };
@@ -75,8 +76,8 @@ function viewHome() {
   const missed = animeFirst(up.filter(x => epTime(x.e) > t - 14 * DAY), x => x.i), queue = animeFirst([...up, ...all.filter(i => isMovie(i) && activeRewatch(i)).map(i => ({ i }))], x => x.i);
   const soon = schedule(S, t, t + 14 * DAY).slice(next ? 1 : 0, 9), recent = events(S).filter(e => e.ts).slice(0, 10);
   return h`${next ? hero(next) : ''}
-  <h2>Up next</h2>${queue.length ? queue.slice(0, ui.moreUp ? 200 : 6).map(x => ticket(x.i, x.e)) : h`<p class="dim">You are caught up on everything you are watching.</p>`}
-  ${queue.length > 6 && !ui.moreUp ? h`<button class="btn soft" data-do="set" data-k="moreUp" data-v="1">Show all ${queue.length}</button>` : ''}
+  <h2>Up next</h2>${queue.length ? h`<div class="queue">${queue.slice(0, ui.moreUp ? 200 : 6).map(x => ticket(x.i, x.e))}</div>` : h`<p class="dim">You are caught up on everything you are watching.</p>`}
+  ${queue.length > 6 && !ui.moreUp ? h`<button class="btn soft" style="margin-top:12px" data-do="set" data-k="moreUp" data-v="1">Show all ${queue.length}</button>` : ''}
   ${missed.length ? h`<h2>New episodes you missed</h2><div class="shelf">${missed.map(x => card(x.i, 'Aired ' + fmtDay(epTime(x.e)), epLabel(x.e)))}</div>` : ''}
   ${soon.length ? h`<h2>Coming up for you</h2><div class="shelf">${soon.map(x => card(x.it, fmtDay(x.t) + (x.allDay ? '' : ', ' + fmtTime(x.t)), x.ep ? epLabel(x.ep) : 'Release'))}</div>` : ''}
   <h2>In theatres</h2><div id="theatres" class="shelf"><p class="dim">Loading…</p></div>
@@ -86,14 +87,14 @@ function viewHome() {
 const lastSeen = i => Math.max(i.added || 0, ...Object.values(currentSeen(i)));
 const keyCard = () => h`<div class="panel" style="margin-top:14px"><h3>Turn on movies and recommendations</h3><p>TV and anime work right away. Movies, charts and recommendations need a free TMDB key, which takes about two minutes to get.</p><a class="btn" href="#setup">Add the key</a></div>`;
 function hero(x) {
-  return h`<a class="hero" href="#t-${x.it.id}"><div><span><b>${x.ep ? 'Next episode' : 'Next release'}</b><h2>${T(x.it)}</h2>${x.ep ? epLabel(x.ep) + (x.ep.name ? ', ' + x.ep.name : '') : ''}<br>${fmtDay(x.t)}${x.allDay ? '' : ', ' + fmtTime(x.t)}${x.it.network ? ', ' + x.it.network : ''}</span><span class="clock" data-t="${x.t}">${clock(x.t)}</span></div>${poster(x.it)}</a>`;
+  return h`<a class="hero" href="#t-${x.it.id}">${glow(x.it)}<div><span><b>${x.ep ? 'Next episode' : 'Next release'}</b><h2>${T(x.it)}</h2>${x.ep ? epLabel(x.ep) + (x.ep.name ? ', ' + x.ep.name : '') : ''}<br>${fmtDay(x.t)}${x.allDay ? '' : ', ' + fmtTime(x.t)}${x.it.network ? ', ' + x.it.network : ''}</span><span class="clock" data-t="${x.t}">${clock(x.t)}</span></div>${poster(x.it)}</a>`;
 }
 function clock(t) { let s = Math.max(0, Math.floor((t - now()) / 1000)); const p = [[Math.floor(s / 86400), 'days'], [Math.floor(s % 86400 / 3600), 'hours'], [Math.floor(s % 3600 / 60), 'min']]; if (!p[0][0]) { p.shift(); p.push([s % 60, 'sec']); } return h`${p.map(x => h`<span><b>${pad(x[0])}</b>${x[1]}</span>`)}`; }
 setInterval(() => document.querySelectorAll('[data-t]').forEach(e => { e.innerHTML = clock(+e.dataset.t); }), 1000);
 function ticket(it, e) {
   const p = progress(it, now()), left = p.aired - p.seen;
   return h`<div class="ticket"><a href="#t-${it.id}" tabindex="-1" aria-hidden="true" style="display:block">${poster(it)}</a><a class="t" href="#t-${it.id}"><b>${T(it)}</b>${e ? h`${epLabel(e)}${e.name ? ' · ' + e.name : ''}` : 'Movie'}<br><small>${activeRewatch(it) ? 'Rewatching' + (e ? ', ' : '') : ''}${e ? left === 1 ? '1 left' : left + ' left' : ''}</small>${e ? h`<div class="meter"><i style="width:${p.aired ? p.seen / p.aired * 100 : 0}%"></i></div>` : ''}</a>
-  <button class="stub" data-do="tear" data-id="${it.id}" data-ep="${e ? epKey(e) : 'm'}" aria-label="Mark ${T(it)} ${e ? epLabel(e) : ''} as watched">${icon('check')}Watched</button></div>`;
+  <button class="stub" data-do="tear" data-id="${it.id}" data-ep="${e ? epKey(e) : 'm'}" aria-label="Mark ${T(it)} ${e ? epLabel(e) : ''} as watched">${icon('check')}</button></div>`;
 }
 async function fill(sel, job, draw) { try { const r = await job(), el = $(sel); if (el) el.innerHTML = r.length ? h`${r.map(draw)}`.s : '<p class="dim">Nothing to show right now.</p>'; } catch (e) { const el = $(sel); if (el) el.innerHTML = e.needKey ? '<p class="dim">Movies need your free TMDB key. <a href="#setup">Add it in Setup</a>.</p>' : h`<p class="dim">${e.message}</p>`.s; } }
 
@@ -105,7 +106,7 @@ function viewCalendar() {
   const today = localDay(now()), cells = Array.from({ length: (d.getDay() + 6) % 7 }, () => h`<span></span>`);
   for (const x = new Date(d); x < end; x.setDate(x.getDate() + 1)) { const k = localDay(x), n = (by[k] || []).length; cells.push(h`<button class="${k === today ? 'today' : ''}" data-do="day" data-v="${k}" aria-pressed="${ui.day === k}" aria-label="${fmtDay(+x)}, ${plural(n, 'release')}">${x.getDate()}${n ? h`<i>${n}</i>` : ''}</button>`); }
   const days = ui.day ? [ui.day] : Object.keys(by).filter(k => ui.month !== 0 || k >= today);
-  return h`<div class="row" style="justify-content:space-between;margin-bottom:10px"><button class="btn soft" data-do="month" data-v="-1">Earlier</button><h2 style="margin:0">${d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h2><button class="btn soft" data-do="month" data-v="1">Later</button></div>
+  return h`<div class="month"><button class="btn soft" data-do="month" data-v="-1">Earlier</button><h2>${d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h2><button class="btn soft" data-do="month" data-v="1">Later</button></div>
   <div class="cal">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(x => h`<small>${x}</small>`)}${cells}</div>
   ${days.map(k => h`<h3 style="margin:22px 0 6px">${fmtDay(k + 'T12:00:00')}</h3>${(by[k] || []).map(x => line(x.it, (x.ep ? epLabel(x.ep) + (x.ep.name ? ' · ' + x.ep.name : '') : 'Release'), x.allDay ? '' : fmtTime(x.t)))}${!by[k] ? h`<p class="dim">Nothing from your lists on this day.</p>` : ''}`)}
   ${!days.length ? h`<p class="dim" style="margin-top:18px">Nothing more from your lists this month.</p>` : ''}
@@ -205,13 +206,13 @@ function viewTitle(id) {
   const t = now(), p = progress(it, t), n = !isMovie(it) && nextEp(it, t), up = upcomingEp(it, t), rw = activeRewatch(it), seen = currentSeen(it);
   const future = isMovie(it) && it.premiered && epTime({ at: it.premiered }) > t, when = up ? epTime(up) : future ? epTime({ at: it.premiered }) : 0, tool = (act, ic, label, on) => h`<button class="tool" data-do="${act}" data-id="${id}" aria-label="${label}" ${raw(on === undefined ? '' : 'aria-pressed="' + on + '"')}>${icon(ic)}</button>`;
   const main = isMovie(it) ? (future ? '' : h`<button class="btn gold" data-do="movie" data-id="${id}">${icon('check')}${rw ? 'Watched again' : 'm' in seen ? 'Watched' : 'Mark watched'}</button>`) : n ? h`<button class="btn gold" data-do="ep" data-id="${id}" data-ep="${epKey(n)}" aria-label="Mark ${epLabel(n)} as watched">${icon('check')}${epLabel(n)}</button>` : p.aired ? h`<span class="upto">${icon('check')}All caught up</span>` : '';
-  return h`<div class="detail">${poster(it)}<div><h1>${T(it)}</h1><p>${[it.year, isMovie(it) ? 'Movie' : KINDS[it.kind], it.network, it.runtime ? it.runtime + ' min' : ''].filter(Boolean).join(' · ')}</p>${it.genres && it.genres.length ? h`<p>${it.genres.join(', ')}</p>` : ''}${it.siteRating ? h`<p>Public rating ${it.siteRating}</p>` : ''}</div></div>
+  return h`<div class="detail">${glow(it)}${poster(it)}<div><h1>${T(it)}</h1><p>${[it.year, isMovie(it) ? 'Movie' : KINDS[it.kind], it.network, it.runtime ? it.runtime + ' min' : ''].filter(Boolean).join(' · ')}</p>${it.genres && it.genres.length ? h`<p>${it.genres.join(', ')}</p>` : ''}${it.siteRating ? h`<p>Public rating ${it.siteRating}</p>` : ''}</div></div>
   ${chips('list:' + id, Object.entries(STATUS).filter(([k]) => !isMovie(it) || k !== 'watching'), it.list || '')}
   <div class="tools">${main}${tool('fav', 'heart', 'Favourite', !!it.fav)}${tool('tolist', 'plus', 'Add to a list')}${tool('share', 'share', 'Share')}${tool('menu', 'more', 'More')}</div>
   ${rw ? h`<p class="dim">Rewatching since ${fmtDay(rw.start)}.</p>` : ''}${when ? h`<div class="next"><span>${up ? epLabel(up) + (up.n === 1 ? ', a new season,' : '') + ' airs ' + fmtDay(when) + (up.at.length > 10 ? ', ' + fmtTime(when) : '') : 'Out ' + fmtDay(when)}</span><div class="clock" data-t="${when}">${clock(when)}</div></div>` : ''}
-  ${isMovie(it) ? '' : seasonBox(it, seen, n, p, t)}
-  <div class="panel" id="watch" data-id="${id}">${watchBox(it)}</div>
-  ${aboutBox(it)}`;
+  <div class="cols">${isMovie(it) ? '' : seasonBox(it, seen, n, p, t)}
+  <div class="side"><div class="panel" id="watch" data-id="${id}">${watchBox(it)}</div>
+  ${aboutBox(it)}</div></div>`;
 }
 const PEEK = 5; // episodes shown before "Show all"
 function seasonBox(it, seen, n, p, t) {
@@ -336,7 +337,7 @@ function render() {
   const heatX = $('#heat') ? $('#heat').scrollLeft : 1e4;
   $('#bar').innerHTML = h`<div>${sub || v[2] ? h`<button data-do="back" data-up="${v[2] || (x[0] === 'l' ? 'lists' : 'home')}" aria-label="Back">${icon('back')}</button>` : ''}<h1>${sub ? (x[0] === 't' ? '' : l ? l.name : 'Favourites') : v[1]}</h1>${DEMO && !sub ? h`<span class="try">Preview with made-up titles</span>` : ''}</div>`.s;
   $('#view').innerHTML = (sub ? (x[0] === 't' ? viewTitle(id) : viewList(id)) : v[0]()).s;
-  document.body.classList.toggle('gate', x === 'login'); if (x === 'setup' && local.me && local.me.owner && !DEMO) loadPeople();
+  document.body.classList.toggle('gate', x === 'login'); document.body.classList.toggle('art', !!$('.detail')); if (x === 'setup' && local.me && local.me.owner && !DEMO) loadPeople();
   $('#nav').innerHTML = TABS.map(([k, n, i]) => h`<a href="#${k}" ${raw(k === x || v[2] === k && !sub ? 'aria-current="page"' : '')}>${icon(i)}${n}</a>`.s).join('');
   if (open) document.querySelectorAll('details').forEach((d, i) => { if (open[i] !== undefined) d.open = open[i]; });
   if ($('#heat')) $('#heat').scrollLeft = heatX;
