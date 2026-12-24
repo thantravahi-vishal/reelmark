@@ -350,7 +350,7 @@ function reportedEp(it, q) {
   const l = it.eps || [], name = plainTitle(q.name), plain = /^(episode|ep|e|part|chapter)? ?\d*$/;
   if (name.length > 3 && !plain.test(name)) { const same = l.filter(e => plainTitle(e.name) === name); if (same.length === 1) return same[0]; }
   const exact = l.find(e => e.s === q.s && e.n === q.e); if (exact) return exact;
-  const main = l.filter(e => e.s > 0); return q.s === 1 && q.e > main.filter(e => e.s === 1).length ? main[q.e - 1] || null : null;
+  const main = l.filter(e => e.s > 0); const far = main[q.e - 1]; return far && q.e > main.filter(e => e.s === q.s).length && (q.s === 1 || far.s === q.s) ? far : null;
 }
 function applyScrobble(state, q, ts) {
   const it = findItem(state, q); if (!it) return null;

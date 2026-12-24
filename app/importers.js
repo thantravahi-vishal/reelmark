@@ -71,6 +71,7 @@ function readJSON(text, name) {
   if (j.v === 1 && j.items && j.settings) return { from: 'Reelmark', state: j };
   const ids = x => ({ imdb: x.imdb || '', tvdb: n0(x.tvdb), tmdb: n0(x.tmdb), mal: n0(x.mal) }), out = [];
   const seasons = (base, list) => (list || []).forEach(s => (s.episodes || []).forEach(e => out.push({ ...base, s: s.number, e: e.number, at: parseWhen(e.watched_at || e.last_watched_at) })));
+  if (j.crunchyroll && Array.isArray(j.items)) return { from: 'Crunchyroll', recs: j.items.filter(x => Array.isArray(x) && x[0]).map(x => x[1] ? { type: 'anime', cr: true, title: String(x[0]), ids: {}, s: +x[1], e: +x[2], name: String(x[3] || ''), at: +x[4] || 0 } : { type: 'movie', cr: true, title: String(x[0]), ids: {}, list: 'done', at: +x[4] || 0 }) };
   if (!Array.isArray(j) && (j.shows || j.movies || j.anime)) { // Simkl backup
     for (const [part, type] of [['shows', 'show'], ['anime', 'anime'], ['movies', 'movie']]) (j[part] || []).forEach(x => simklEntry(x, type, out));
     return { from: 'Simkl', recs: out };
@@ -211,6 +212,7 @@ async function runImport(state, recs, api, tell) {
     if (right(hit)) return hit;
     const found = (await api.search(r.title, film ? 'movie' : '')).filter(right);
     hit = found.find(x => same(x.title, r.title) && (!r.year || Math.abs(x.year - r.year) <= 1 || (p && !film && x.year < r.year)));
+    if (r.cr) return hit || (film ? null : found.find(x => x.kind === 'anime')) || null; // Crunchyroll gives no year, so take only a clear match
     if (hit || !p) return hit || found.find(x => r.year && x.year === r.year) || (r.year ? null : found[0]);
     if (film) return null;
     if (p.first && !same(p.first, r.title)) { const f = (await api.search(p.first, '')).filter(right); hit = f.find(x => x.kind === 'anime' && (!r.year || x.year <= r.year + 1)); if (hit) return hit; }
@@ -277,6 +279,7 @@ async function runImport(state, recs, api, tell) {
       facts(it, x); if (x.list) want = x.list;
       if (x.ids && x.ids.mal && !film) (it.mal = it.mal || {})[x.season || 1] = x.ids.mal;
       if (film) { if (x.list === 'done' || (x.at && x.list !== 'plan')) { if (x.rewatch && 'm' in it.seen && x.at && it.seen.m !== x.at) (it.rewatches = it.rewatches || []).push({ start: x.at, end: x.at, seen: { m: x.at } }); else put(it, 'm', x.at); } continue; }
+      if (x.cr && !film) { const e = reportedEp(it, x); if (e) put(it, epKey(e), x.at); else x.lost = true; continue; }
       if (x.epName) { const e = it.eps.find(e => plainTitle(e.name) === plainTitle(x.epName)) || it.eps.find(e => e.s === x.s && +((x.epName.match(/^(?:episode|chapter)\s+(\d+)$/i) || [])[1]) === e.n); if (e) put(it, epKey(e), x.at); else res.missed.push(r.title + ': ' + x.epName); }
       else if (x.e != null) { if (it.eps.some(e => e.s === x.s && e.n === x.e)) put(it, x.s + 'x' + x.e, x.at); else if (x.simkl) x.lost = true; }
       else if (x.whole) { const l = airedEps(it, now); l.forEach((e, n) => put(it, epKey(e), n === l.length - 1 && !x.listed ? x.last : 0)); }
@@ -286,7 +289,7 @@ async function runImport(state, recs, api, tell) {
     } }
     const lost = list.filter(x => x.lost).length; if (lost && !list.some(x => x.whole)) res.missed.push(r.title + ': ' + lost + ' episode' + (lost > 1 ? 's' : ''));
     const any = Object.keys(it.seen).length;
-    it.list = film ? (any ? 'done' : want || it.list || 'plan') : r.simkl ? want || it.list || 'plan' : ['hold', 'dropped'].includes(want) ? want : any ? (isCaughtUp(it, now) && it.ended ? 'done' : 'watching') : want === 'done' ? 'done' : want || 'plan';
+    it.list = r.cr && it.list && (['hold', 'dropped'].includes(it.list) || (it.list === 'done' && isCaughtUp(it, now))) ? it.list : film ? (any ? 'done' : want || it.list || 'plan') : r.simkl ? want || it.list || 'plan' : ['hold', 'dropped'].includes(want) ? want : any ? (isCaughtUp(it, now) && it.ended ? 'done' : 'watching') : want === 'done' ? 'done' : want || 'plan';
     touch(it, now);
   }
   tell(groups.size, groups.size, ''); return res;

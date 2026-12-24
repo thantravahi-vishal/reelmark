@@ -74,3 +74,20 @@ test('exporter: asks for approval, saves a file the importer reads, forgets the 
   box.exportSimkl(); assert.match(logs.pop(), /simkl\.com\/pin/); box.exportSimkl(); assert.match(logs.pop(), /not seen your approval/); ok = true; box.exportSimkl(); assert.match(logs.pop(), /Done: 1 shows, 0 movies/);
   assert.equal(imp.readJSON(saved[0][1], saved[0][0]).recs.length, 1); assert.deepEqual(store, {}); assert.ok(asked.some(u => /anime\?.*full_anime_seasons.*include_all_episodes=original/.test(u)));
 });
+
+/* ---------- Crunchyroll ---------- */
+const cr = items => ({ crunchyroll: 1, items }), W = Date.UTC(2024, 4, 1);
+test('Crunchyroll: placed by name, then number, with dates; nothing guessed, nothing doubled', async () => {
+  const named = fake(); const j = cr([['Titan Wall', 1, 3, 's1e3', W], ['Titan Wall', 9, 1, 's2e4', W + 1], ['Titan Wall', 3, 13, 'Other', W + 2], ['Long Voyage', 2, 9, '', W + 3], ['Long Voyage', 1, 9, '', W + 4], ['Titan Wall', 9, 99, 'x', W], ['Unknown Thing', 1, 1, 'Pilot', W]]);
+  const { s, x } = await go(j, named), seen = id => s.items[id].seen; assert.deepEqual(seen('tv1'), { '1x3': W, '2x4': W + 1, '3x13': W + 2 }); assert.deepEqual(seen('tv2'), { '2x9': W + 3, '2x1': W + 4 }); assert.equal(s.items.tv1.list, 'watching');
+  assert.deepEqual(x.missed.sort(), ['Titan Wall: 1 episode', 'Unknown Thing']); assert.equal((await go(j, named, s)).x.watches, 0);
+});
+test('Crunchyroll: keeps your Dropped and Completed lists, and dates you already have', async () => {
+  const { s } = await go(cr([['Long Voyage', 1, 1, '', W]])); s.items.tv2.list = 'dropped'; await go(cr([['Long Voyage', 1, 1, '', W + 9], ['Long Voyage', 1, 2, '', W]]), fake(), s); assert.equal(s.items.tv2.list, 'dropped'); assert.equal(s.items.tv2.seen['1x1'], W); assert.equal(s.items.tv2.seen['1x2'], W);
+});
+test('Crunchyroll: the shortcut reads every page, and carries on where the time ran out', async () => {
+  const src = fs.readFileSync(path.join(__dirname, '../app/crunchyroll.js'), 'utf8'), ls = {}; let slow = 0, clock = 0, login = true;
+  const run = () => new Promise(completion => { const D2 = class extends Date { static now() { return clock; } }; const box = { completion, btoa, Date: D2, location: { hostname: 'www.crunchyroll.com' }, localStorage: { getItem: k => ls[k] ?? null, setItem: (k, v) => { ls[k] = String(v); }, removeItem: k => delete ls[k] }, fetch: async (u, o) => { clock += slow; if (/token/.test(u)) { assert.match(o.body, /etp_rt_cookie/); return login ? { ok: true, json: async () => ({ access_token: 't', account_id: 'a' }) } : { ok: false, status: 401 }; } const n = +u.match(/page=(\d+)/)[1]; return { ok: true, json: async () => ({ total: 2050, data: Array.from({ length: n < 21 ? 100 : 50 }, (_, i) => ({ date_played: '2024-05-01T00:00:00Z', fully_watched: i !== 0, playhead: 1, panel: { title: 'E', type: 'episode', episode_metadata: { series_title: 'S', season_number: 1, episode_number: n * 1000 + i, duration_ms: 1e6 } } })) }) }; } }; vm.runInNewContext(src, box); });
+  let r = JSON.parse(await run()); assert.equal(r.items.length, 2050 - 21); assert.equal(r.more, false); slow = 400; const a = JSON.parse(await run()), b = JSON.parse(await run()), c = JSON.parse(await run()); assert.ok(a.more && b.more && !c.more); assert.equal(new Set([...a.items, ...b.items, ...c.items].map(i => i[2])).size, 2050 - 21); assert.deepEqual(ls, {});
+  login = false; assert.match(await run(), /^Reelmark: Log in on crunchyroll/);
+});
