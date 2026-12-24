@@ -1,12 +1,12 @@
 // Reelmark for the Scriptable app. Keep this script to yourself: the line below opens your Reelmark library.
 const ACCOUNT = __ACCOUNT__;
-/* Opens Crunchyroll or Netflix in a hidden page of its own, reads your watch history there, and marks what is new in Reelmark.
+/* Opens Crunchyroll, Netflix or Prime Video in a hidden page of its own, reads your watch history there, and marks what is new in Reelmark.
    The first time it shows the login page. Your password goes only to that page; this script never sees it. */
 const PAGE = __SERVICES__;
-const SITES = { Crunchyroll: ['https://www.crunchyroll.com/', 'https://www.crunchyroll.com/login'], Netflix: ['https://www.netflix.com/settings/viewed', 'https://www.netflix.com/account'] };
+const SITES = { Crunchyroll: ['https://www.crunchyroll.com/', 'https://www.crunchyroll.com/login'], Netflix: ['https://www.netflix.com/settings/viewed', 'https://www.netflix.com/account'], Prime: ['https://www.primevideo.com/settings/watch-history', 'https://www.primevideo.com/settings/watch-history'] };
 const asked = JSON.stringify([args.shortcutParameter, args.plainTexts, Script.name()]).toLowerCase(), tapped = !!(args.queryParameters || {}).tap, LAST = 'reelmark last', inApp = config.runsInApp || config.runsFromHomeScreen;
 // A shortcut's text says what to read, or the script's own name does: a copy named Reelmark Netflix reads Netflix.
-let names = Object.keys(SITES).filter(n => asked.includes(n.toLowerCase())); const said = []; const MINE = 'reelmark Netflix profile', SURE = 'reelmark Netflix profile checked'; let name, KEY, bad = false, shown = false; // both can be asked for in one run
+let names = Object.keys(SITES).filter(n => asked.includes(n.toLowerCase())); const said = []; const MINE = 'reelmark Netflix profile', PRIME = 'reelmark since Prime'; let name, KEY, bad = false, shown = false; // both can be asked for in one run
 
 // iPhone gives a widget no way to show a login page, so the widget only shows how it went last time. Tapping it does the update in the app.
 function widget() {
@@ -40,26 +40,28 @@ async function profile(web) {
   return id;
 }
 async function run() {
-  KEY = 'reelmark since ' + name;
-  const web = new WebView(), shared = name === 'Netflix', recent = Date.now() - 14 * 864e5; let since = Keychain.contains(KEY) ? +Keychain.get(KEY) : recent, mine = shared && Keychain.contains(MINE) ? Keychain.get(MINE) : '', r = shared && !mine ? { error: 'answer 401' } : await history(web, since, mine);
+  KEY = 'reelmark since ' + name; const SURE = 'reelmark ' + name + ' profile checked';
+  const web = new WebView(), shared = name === 'Netflix', recent = Date.now() - 14 * 864e5; let since = Keychain.contains(KEY) ? +Keychain.get(KEY) : recent, mine = shared && Keychain.contains(MINE) ? Keychain.get(MINE) : '', r = (shared && !mine) || (name === 'Prime' && !Keychain.contains(KEY) && inApp) ? { error: 'answer 401' } : await history(web, since, mine);
   const out = () => /answer 40[013]/.test(r.error || '');
   if (out()) { // not logged in here yet, or no profile chosen
     if (!inApp) throw new Error('Log in to ' + name + ' first: open Scriptable and run Reelmark there. In a shortcut, turn on Open When Run (Run In App in older versions).');
     if (shared && !mine) await ask('Choose your Netflix profile', 'On the next page, log in if it asks. Open Profiles, your own profile, then Viewing activity. When you see your own history, close the page.', 'Continue');
+    if (name === 'Prime' && !Keychain.contains(KEY)) await ask('Choose your Prime Video profile', 'On the next page, log in if it asks and switch to your own profile. When you see your own watch history, close the page.', 'Continue');
     shown = true; await web.loadURL(SITES[name][1]); await web.present(true);
+    if (name === 'Prime' && Keychain.contains(SURE)) Keychain.remove(SURE); // a new login may be another profile
     if (shared && !mine) { mine = await profile(web); since = recent; Keychain.set(KEY, String(since)); if (Keychain.contains(SURE)) Keychain.remove(SURE); }
     r = await history(web, since, mine);
     if (out()) throw new Error('You are not logged in to ' + name + ' yet (' + r.error + '). Run this again and log in.');
   }
   if (r.error) throw new Error('The ' + name + ' history could not be read (' + r.error + ').');
-  if (shared) {
+  if (name !== 'Crunchyroll') {
     if (r.list.length && !Keychain.contains(SURE)) { // nothing is marked until the person has seen whose history it is
-      if (!inApp) throw new Error('Open Scriptable and run Reelmark there once, to confirm your Netflix profile.');
+      if (!inApp) throw new Error('Open Scriptable and run Reelmark there once, to confirm your ' + name + ' profile.');
       const some = r.list.slice(0, 6).map(i => i.type === 'movie' ? i.title : i.title + ' S' + i.season + ' E' + i.episode).join('\n');
-      if (await ask('Did you watch these?', some, 'Yes, mark them', 'No, wrong profile') !== 0) { if (Keychain.contains(MINE)) Keychain.remove(MINE); throw new Error('Nothing was marked. Run it again and choose your own Netflix profile.'); }
+      if (await ask('Did you watch these?', some, 'Yes, mark them', 'No, wrong profile') !== 0) { if (shared && Keychain.contains(MINE)) Keychain.remove(MINE); if (!shared && Keychain.contains(KEY)) Keychain.remove(KEY); throw new Error('Nothing was marked. Run it again and choose your own ' + name + ' profile.'); }
       Keychain.set(SURE, '1');
     }
-    Keychain.set(MINE, mine);
+    if (shared) Keychain.set(MINE, mine);
   }
   const list = r.list.map(i => ({ ...i, service: name })).sort((a, b) => a.at - b.at), n = { marked: 0, known: 0, waiting: 0, none: 0 }, done = [];
   for (let i = 0; i < list.length; i += 20) {
@@ -74,7 +76,7 @@ async function run() {
 }
 if (config.runsInWidget) Script.setWidget(widget());
 else {
-  if (!names.length) names = ['Crunchyroll'].concat(Keychain.contains(MINE) ? ['Netflix'] : []); // never a question, because an automation has nobody to answer it
+  if (!names.length) names = ['Crunchyroll'].concat(Keychain.contains(MINE) ? ['Netflix'] : [], Keychain.contains(PRIME) ? ['Prime'] : []); // never a question, because an automation has nobody to answer it
   for (name of names) try { await run(); } catch (e) { const t = String(e.message || e); bad = true; said.push(t); await tell('Reelmark could not update', t); } // trouble with one does not stop the other
   if (said.length) remember(said.join('. '), bad);
 }

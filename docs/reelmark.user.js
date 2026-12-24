@@ -67,6 +67,30 @@ const Crunchyroll = {
   },
 };
 
+// Prime Video, for the iPhone script. The page names the part of the world your account belongs to.
+const Prime = {
+  async get(path) { const r = await fetch('https://www.primevideo.com/region/' + this.region + '/api/' + path, { credentials: 'include', headers: { 'x-requested-with': 'XMLHttpRequest' } }); if (!r.ok) throw new Error('answer ' + r.status); try { return await r.json(); } catch (e) { throw new Error('answer 401'); } }, // the login page instead of an answer
+  async part(token) { const j = await this.get('getWatchHistorySettingsPage?widgetArgs=' + encodeURIComponent(JSON.stringify(token ? { nextToken: token } : {}))), w = (j.widgets || []).find(x => x.widgetType === 'watch-history'); if (!w) throw new Error('answer 401'); return (w.content || {}).content || {}; },
+  async history(since) {
+    const home = await (await fetch('https://www.primevideo.com/settings/watch-history', { credentials: 'include' })).text(), clean = t => new DOMParser().parseFromString(String((t && t.text) || ''), 'text/html').documentElement.textContent.trim(); let c, bad;
+    for (const g of new Set([(/\/region\/(\w+)\//.exec(home) || [])[1], 'eu', 'na', 'fe'].filter(Boolean))) { this.region = g; try { c = await this.part(); break; } catch (e) { bad = bad || e; } }
+    if (!c) throw bad;
+    const all = [];
+    for (let pg = 0; pg < 5; pg++) {
+      let old = false; const add = (id, at, x) => { if (at > since) all.push([id, { ...x, at }]); else old = true; };
+      for (const x of (c.titles || []).flatMap(d => d.titles || [])) {
+        const title = clean(x.title); if (!title) continue; if (!(x.children || []).length) { add(x.gti, x.time, { type: 'movie', title }); continue; }
+        const m = /^(.*?)\s*[-\u2013:,(]*\s*\b(?:season|series)\s+(\d+)\)?$/i.exec(title);
+        for (const e of x.children) { const t = clean(e.title), p = /^(?:episode|ep\.?)\s*(\d+)\s*[:.\-\u2013]?\s*(.*)$/i.exec(t); add(e.gti, e.time, { type: 'episode', title: m && m[1] || title, season: m ? +m[2] : 1, episode: p ? +p[1] : 0, name: (p ? p[2] : t).replace(/^["\u201c]+|["\u201d]+$/g, '') }); }
+      }
+      if (old || !c.nextToken) break; c = await this.part(c.nextToken);
+    }
+    let done = {}; const ids = all.map(x => x[0]).filter(Boolean); // how far each one was watched; without an answer, being in the history counts
+    try { if (ids.length) done = (await this.get('enrichItemMetadata?metadataToEnrich=' + encodeURIComponent('{"playback":true}') + '&titleIDsToEnrich=' + encodeURIComponent(JSON.stringify(ids)))).enrichments || {}; } catch (e) { }
+    return all.filter(([id]) => { const p = done[id] && done[id].progress; return !p || !(p.percentage < 85); }).map(x => x[1]);
+  },
+};
+
 /* Every other service: read the words the page itself shows about what is playing. */
 const SE = [/\bS(?:eason)?\s*(\d{1,3})\s*[,:;|·•\-–]*\s*E(?:p(?:isode)?)?\.?\s*(\d{1,4})\b/i];
 const numbers = t => { for (const r of SE) { const m = String(t || '').match(r); if (m) return { season: +m[1], episode: +m[2] }; } return null; };
