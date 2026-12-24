@@ -142,3 +142,31 @@ test('the tracker\'s reports are marked with their own dates, once, for the righ
   assert.deepEqual(send(r.token, l).items, ['marked', 'marked', 'none', 'waiting', 'waiting', 'none']); const p = sam('pull'); assert.equal(p.state.items.tv1.seen['1x2'], T - 2 * D); assert.equal(p.state.items.tv1.list, 'watching'); assert.equal(p.state.items.mv2.list, 'done'); assert.deepEqual(send(r.token, [ep]).items, ['known']); assert.equal(sam('pull').rev, p.rev);
   assert.deepEqual(x.post('pull').state.items.tv1.seen, {}); assert.match(send('x'.repeat(64), [ep]).error, /no longer valid/); const box = sam('push', p).inbox; assert.equal(new Set(box.map(q => q.ts)).size, 2);
 });
+
+/* ---------- new seasons ---------- */
+const an = { type: 'Animation', language: 'Japanese', genres: ['Anime'] }, soon = (id, title, when = 'Apr 2027 to ?') => ({ mal_id: id, title, type: 'TV', status: 'Not yet aired', aired: { string: when }, images: { jpg: { image_url: 'https://cdn.myanimelist.net/x.jpg' } } });
+const kumo = o => world({ shows: { 1: S(1, 'Kumo', [NOW - 900 * D], an) }, mal: { 10: { mal_id: 10, title: 'Kumo', type: 'TV' }, 11: soon(11, 'Kumo 2nd Season') }, rel: { 10: [11] }, ...o }), later = s => { s.sequels.checked = {}; };
+test('an announced season moves a finished anime to Plan to watch, once', () => {
+  for (const list of ['done', 'watching']) {
+    const w = kumo(), s = lib([tv(1, 'Kumo', [NOW - 900 * D], an), list, { seen: { '1x1': 1 } }]); let r = run(s, w); assert.equal(s.items.tv1.list, 'plan'); assert.deepEqual(s.items.tv1.coming, { name: 'Kumo 2nd Season', when: 'Apr 2027' }); assert.equal(r.res.moved.length, 1); assert.equal(Object.keys(s.items).length, 1);
+    s.items.tv1.list = 'done'; later(s); r = run(s, w); assert.equal(s.items.tv1.list, 'done'); assert.equal(r.res.moved.length, 0);
+  }
+  for (const [list, seen] of [['dropped', 1], ['hold', 1], ['watching', 0]]) { const s = lib([tv(1, 'Kumo', [NOW - 900 * D], an), list, { seen: seen ? { '1x1': 1 } : {} }]); assert.equal(run(s, kumo()).res.moved.length, 0); assert.equal(s.items.tv1.list, list); }
+  const s = lib([tv(1, 'Kumo', [NOW - 900 * D], an), 'done', { seen: { '1x1': 1 }, mal: { 1: 10, 2: 11 } }]); run(s, kumo()); assert.equal(s.items.tv1.list, 'plan'); // noted by an earlier version
+});
+test('a new season with episodes goes to Plan to watch, more of the same season to Watching', () => {
+  const two = S(1, 'A', [NOW - 900 * D]); two._embedded.episodes.push({ season: 2, number: 1, name: '', airstamp: iso(NOW + 9 * D) }); const w = world({ shows: { 1: two }, updates: { 1: NOW / 1000 } });
+  let s = lib([tv(1, 'A', [NOW - 900 * D]), 'done', { seen: { '1x1': 1 }, coming: { name: 'x', when: '' } }]), r = run(s, w); assert.equal(s.items.tv1.list, 'plan'); assert.ok(!s.items.tv1.coming); assert.equal(r.res.moved[0].name, 'Season 2'); assert.equal(r.res.moved[0].when, day(NOW + 9 * D));
+  s = lib([tv(1, 'A', [NOW - 900 * D]), 'watching']); run(s, w); assert.equal(s.items.tv1.list, 'watching'); // still catching up
+});
+test('an announced sequel with its own name is added early, then becomes the real title', () => {
+  const w = kumo({ mal: { 10: { mal_id: 10, title: 'Kumo', type: 'TV' }, 11: soon(11, 'Kumo Final', 'Not available') } }), s = lib([tv(1, 'Kumo', [NOW - 900 * D], an), 'done', { seen: { '1x1': 1 } }]); let r = run(s, w);
+  assert.deepEqual(r.added.map(i => [i.id, i.list, i.from, i.coming.when]), [['ma11', 'plan', 'tv1', '']]); assert.equal(s.items.tv1.list, 'done'); s.items.ma11.fav = true; s.lists.l = { items: ['ma11'] };
+  const gone = JSON.parse(JSON.stringify(s)); later(s); assert.equal(run(s, w).added.length, 0); assert.ok(!w.asked.some(a => /shows\/11\?/.test(a)));
+  w.shows[2] = S(2, 'Kumo Final', [NOW + 9 * D], an); later(s); r = run(s, w); assert.equal(r.added.length, 0); assert.ok(!s.items.ma11 && s.items.tv2.fav && s.items.tv2.list === 'plan' && s.items.tv2.eps.length); assert.deepEqual(s.lists.l.items, ['tv2']);
+  delete gone.items.ma11; gone.deleted.ma11 = NOW; later(gone); run(gone, w); assert.deepEqual(Object.keys(gone.items), ['tv1']); // removed by you, so it stays away
+});
+test('the helper tells you about a new season by notification and email', async () => {
+  const x = google(), ph = await phone(); x.G.world = kumo(); x.post('push', { rev: 0, state: lib([tv(1, 'Kumo', [NOW - 900 * D], an), 'done', { seen: { '1x1': 1 } }]), cfg: {} }); x.post('pushSave', { sub: ph.sub }); x.G.mail.length = 0; x.g.tick();
+  assert.equal(x.post('pull').state.items.tv1.list, 'plan'); const n = await ph.open(x.sent[0].o.payload); assert.equal(n.title, 'Added to Plan to watch'); assert.equal(n.body, 'Kumo: Kumo 2nd Season, expected Apr 2027'); assert.equal(x.G.mail.length, 1); assert.equal(x.G.mail[0].subject, 'Added to Plan to watch: Kumo');
+});

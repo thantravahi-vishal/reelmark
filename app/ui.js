@@ -210,7 +210,7 @@ function viewTitle(id) {
   return h`<div class="detail">${glow(it)}${poster(it)}<div><h1>${T(it)}</h1><p>${[it.year, isMovie(it) ? 'Movie' : KINDS[it.kind], it.network, it.runtime ? it.runtime + ' min' : ''].filter(Boolean).join(' · ')}</p>${it.genres && it.genres.length ? h`<p>${it.genres.join(', ')}</p>` : ''}${it.siteRating ? h`<p>Public rating ${it.siteRating}</p>` : ''}</div></div>
   ${chips('list:' + id, Object.entries(STATUS).filter(([k]) => !isMovie(it) || k !== 'watching'), it.list || '')}
   <div class="tools">${main}${tool('fav', 'heart', 'Favourite', !!it.fav)}${tool('tolist', 'plus', 'Add to a list')}${tool('share', 'share', 'Share')}${tool('menu', 'more', 'More')}</div>
-  ${rw ? h`<p class="dim">Rewatching since ${fmtDay(rw.start)}.</p>` : ''}${when ? h`<div class="next"><span>${up ? epLabel(up) + (up.n === 1 ? ', a new season,' : '') + ' airs ' + fmtDay(when) + (up.at.length > 10 ? ', ' + fmtTime(when) : '') : 'Out ' + fmtDay(when)}</span><div class="clock" data-t="${when}">${clock(when)}</div></div>` : ''}
+  ${rw ? h`<p class="dim">Rewatching since ${fmtDay(rw.start)}.</p>` : ''}${when ? h`<div class="next"><span>${up ? epLabel(up) + (up.n === 1 ? ', a new season,' : '') + ' airs ' + fmtDay(when) + (up.at.length > 10 ? ', ' + fmtTime(when) : '') : 'Out ' + fmtDay(when)}</span><div class="clock" data-t="${when}">${clock(when)}</div></div>` : it.coming ? h`<div class="next"><span>${it.coming.name} is announced${it.coming.when ? ', expected ' + it.coming.when : ', no date yet'}</span></div>` : ''}
   <div class="cols">${isMovie(it) ? '' : seasonBox(it, seen, n, p, t)}
   <div class="side"><div class="panel" id="watch" data-id="${id}">${watchBox(it)}</div>
   ${aboutBox(it)}</div></div>`;
@@ -264,9 +264,10 @@ async function runSweep(force) {
     const stop = now() + 24e4, g = sweep(S, now(), { tmdb: Api.hasMovies(), country: local.country, more: () => now() < stop }); let r = g.next();
     while (!r.done) r = g.next(await Api.ask(r.value));
     const added = applySweep(S, r.value, now()); save();
-    if (added.length) toast(added.length === 1 ? 'Sequel added to Plan to watch: ' + T(added[0]) : added.length + ' sequels added to Plan to watch');
-    if ((added.length || r.value.fresh.length) && ['home', 'calendar', 'lists'].includes(route) && !ui.edit && !$('#dlg').open) render();
-    return added;
+    const all = [...added, ...r.value.moved.map(m => m.it)];
+    if (all.length) toast(all.length === 1 ? 'New in Plan to watch: ' + T(all[0]) : all.length + ' new seasons and sequels in Plan to watch');
+    if ((all.length || r.value.fresh.length) && ['home', 'calendar', 'lists'].includes(route) && !ui.edit && !$('#dlg').open) render();
+    return [...added.map(i => ({ i, text: 'Sequel to ' + (S.items[i.from] ? T(S.items[i.from]) : ''), when: (i.coming && i.coming.when) || i.year || 'No date yet' })), ...r.value.moved.map(m => ({ i: m.it, text: m.name, when: m.when || 'No date yet' }))];
   } finally { sweeping = false; }
 }
 
@@ -424,7 +425,7 @@ addEventListener('tracker', () => { const p = $('#tracking'); if (p) p.outerHTML
 function notePanel() {
   const on = local.push && canPush() && Notification.permission === 'granted';
   return h`<div class="panel"><h3>Notifications</h3><p>Get a notification when an episode, season or movie in Watching, Plan to watch or Completed comes out, and when a sequel is added for you. Dropped titles stay silent.</p>${DEMO ? h`<p class="dim">This works in the real app, not in this preview.</p>` : !canPush() ? h`<p>Open Reelmark from its Home Screen icon to turn these on. iPhones need iOS 16.4 or newer.</p>` : !local.helper ? h`<p>Log in or connect the Google helper above first. It is what sends them while the app is closed.</p>` : Notification.permission === 'denied' ? h`<p>Notifications are blocked. Turn them on in your device's Settings, Notifications, Reelmark.</p>` : on ? h`<div class="row"><button class="btn" data-do="pushtest">Send a test</button><button class="btn soft" data-do="pushoff">Turn off</button></div>` : h`<button class="btn" data-do="pushon">Turn on notifications</button>`}</div>
-  <div class="panel"><h3>Sequels</h3><p>Reelmark looks for sequels of what you are watching, plan to watch or have completed, and adds them to Plan to watch. One you remove or drop is not added again.</p>${DEMO ? '' : h`<button class="btn soft" data-do="sequels">Look for sequels now</button>`}</div>`;
+  <div class="panel"><h3>New seasons and sequels</h3><p>Reelmark looks for new seasons and sequels of what you are watching, plan to watch or have completed, and puts them in Plan to watch. For anime this happens as soon as they are announced. One you remove or drop is not added again.</p>${DEMO ? '' : h`<button class="btn soft" data-do="sequels">Look for new seasons now</button>`}</div>`;
 }
 const keyBytes = k => un64(k);
 async function subscribe() { const reg = await navigator.serviceWorker.ready; let s = await reg.pushManager.getSubscription(); if (s && s.options && s.options.applicationServerKey && b64(new Uint8Array(s.options.applicationServerKey)) !== local.pushKey) { await s.unsubscribe(); s = null; } return s || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(local.pushKey) }); }
@@ -524,7 +525,7 @@ const DO = {
   },
   async pushtest() { await helper('pushTest'); toast('Test sent. It should arrive within a few seconds.'); },
   async pushoff() { const e = local.push; local.push = ''; saveLocal(); render(); const r = await navigator.serviceWorker.ready, s = await r.pushManager.getSubscription(); if (s) await s.unsubscribe(); await helper('pushDrop', { endpoint: e }); toast('Notifications are off'); },
-  async sequels(d, el) { el.disabled = true; el.textContent = 'Looking. Keep the app open…'; S.sequels.checked = {}; const a = await runSweep(true); if (route === 'setup') render(); if (!a.length) toast('No new sequels found.'); else dialog(h`<h2>Added to Plan to watch</h2>${a.map(i => line(i, 'Sequel to ' + (S.items[i.from] ? T(S.items[i.from]) : ''), i.year || 'No date yet'))}<div class="row end" style="margin-top:14px"><button class="btn" data-do="close">Done</button></div>`); },
+  async sequels(d, el) { el.disabled = true; el.textContent = 'Looking. Keep the app open…'; S.sequels.checked = {}; const a = await runSweep(true); if (route === 'setup') render(); if (!a.length) toast('No new seasons or sequels found.'); else dialog(h`<h2>Added to Plan to watch</h2>${a.map(x => line(x.i, x.text, x.when))}<div class="row end" style="margin-top:14px"><button class="btn" data-do="close">Done</button></div>`); },
   import() { $('#file').click(); },
   dl(d) { const t = now(), day = localDay(t); ({ json: () => download('reelmark-backup-' + day + '.json', JSON.stringify(S), 'application/json'), lists: () => download('reelmark-lists-' + day + '.csv', '\ufeff' + makeListCSV(Object.values(S.items).filter(i => i.list), t), 'text/csv'), history: () => download('reelmark-history-' + day + '.csv', '\ufeff' + makeHistoryCSV(S), 'text/csv'), rss: () => download('reelmark-history.rss', makeRSS(S, t), 'application/rss+xml'), ics: () => download('reelmark-calendar.ics', makeICS(S, t), 'text/calendar') })[d.v](); },
   copyfeed(d) { copy(local.helper + '?k=' + local.token + '&f=' + d.v, d.v === 'ical' ? 'Copied. On iPhone: Calendar, Calendars, Add Calendar, Add Subscription Calendar.' : 'Link copied'); },

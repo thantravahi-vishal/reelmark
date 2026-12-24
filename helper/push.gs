@@ -131,9 +131,9 @@ function tellNew() {
   list.forEach(function (n) { notify({ id: n.id, title: n.title, body: n.body }); });
 }
 /* One email for the anime episodes that came out together. */
-function animeMail(list) {
+function animeMail(list, subject) {
   var site = props().getProperty('site') || '';
-  email({ name: 'Reelmark', subject: list.length === 1 ? list[0].title + ': ' + list[0].body : list.length + ' anime have new episodes: ' + list.map(function (n) { return n.title; }).join(', ').slice(0, 150),
+  email({ name: 'Reelmark', subject: subject || (list.length === 1 ? list[0].title + ': ' + list[0].body : list.length + ' anime have new episodes: ' + list.map(function (n) { return n.title; }).join(', ').slice(0, 150)),
     body: list.map(function (n) { return n.title + '\n' + n.body; }).join('\n\n'),
     htmlBody: '<div style="font:16px/1.5 sans-serif;max-width:520px">' + list.map(function (n) {
       return '<table style="margin:0 0 16px"><tr>' + (/^https:/.test(n.img || '') ? '<td style="padding-right:14px;vertical-align:top"><img src="' + xml(n.img) + '" width="80" alt=""></td>' : '') + '<td style="vertical-align:top"><b style="font-size:18px">' + xml(n.title) + '</b><br>' + xml(n.body) + (n.network ? '<br><span style="color:#777">' + xml(n.network) + '</span>' : '') + (/^https:/.test(site) && n.id ? '<br><a href="' + xml(site + '#t-' + n.id) + '">Open in Reelmark</a>' : '') + '</td></tr></table>'; }).join('') + '<p style="color:#777;font-size:13px">You can turn these emails off in Reelmark, You, Setup, Preferences.</p></div>' });
@@ -152,9 +152,15 @@ function backgroundCheck() {
   var stop = Date.now() + 200e3, g = sweep(s, Date.now(), { tmdb: !!tmdbKey(), country: props().getProperty('country') || 'US', more: function () { return Date.now() < stop; } }), r = g.next();
   while (!r.done) r = g.next(ask(r.value));
   if (!r.value.done) props().setProperty('nextSweep', String(Date.now() + 36e5 * share)); // a big library carries on in an hour
-  var added = locked(function () { var now = readLibrary(), a = applySweep(now, r.value, Date.now()); writeLibrary(now); setNext(now); return a.map(function (i) { return { id: i.id, title: titleOf(i, i.kind === 'anime' ? now.settings.titleLang : 'en'), from: titleOf(now.items[i.from], 'en') }; }); });
-  if (added.length > 3) notify({ id: '', title: added.length + ' sequels added to Plan to watch', body: added.map(function (a) { return a.title; }).join(', ').slice(0, 300) });
-  else added.forEach(function (a) { notify({ id: a.id, title: 'Added to Plan to watch', body: a.title + ', the sequel to ' + a.from }); });
+  var added = locked(function () { var now = readLibrary(), a = applySweep(now, r.value, Date.now()); writeLibrary(now); setNext(now); 
+    var name = function (i) { return titleOf(i, i.kind === 'anime' ? now.settings.titleLang : 'en'); };
+    var row = function (i, body) { return { id: i.id, title: name(i), body: body, img: i.img, network: i.network, mail: i.kind === 'anime' && now.settings.animeEmail !== false }; };
+    return a.map(function (i) { return row(i, name(i) + ', the sequel to ' + titleOf(now.items[i.from], 'en') + (i.coming && i.coming.when ? ', expected ' + i.coming.when : '')); })
+      .concat(r.value.moved.map(function (m) { return row(m.it, name(m.it) + ': ' + m.name + (m.when ? ', expected ' + m.when : ', no date yet')); })); });
+  var mail = added.filter(function (a) { return a.mail; });
+  if (mail.length) try { animeMail(mail, mail.length === 1 ? 'Added to Plan to watch: ' + mail[0].title : mail.length + ' new anime seasons and sequels in Plan to watch'); } catch (e) { console.warn('Email problem: ' + (e.message || e)); }
+  if (added.length > 3) notify({ id: '', title: added.length + ' new seasons and sequels in Plan to watch', body: added.map(function (a) { return a.title; }).join(', ').slice(0, 300) });
+  else added.forEach(function (a) { notify({ id: a.id, title: 'Added to Plan to watch', body: a.body }); });
 }
 var lastAsk = {};
 function ask(q) {
