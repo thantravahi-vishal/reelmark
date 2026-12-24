@@ -8,5 +8,6 @@ cp dist/google-helper.txt dist/app/
 (cd tracker && python3 -m zipfile -c ../dist/app/reelmark-tracker.zip *)
 cp iphone/head.js dist/app/reelmark.meta.js
 { cat iphone/head.js; echo '(() => {'; cat tracker/services.js iphone/main.js; echo '})();'; } > dist/app/reelmark.user.js
+python3 -c "import json; print(open('iphone/scriptable.js').read().replace('__SERVICES__', json.dumps(open('tracker/services.js').read())), end='')" > dist/app/scriptable.txt
 (cd dist/app && python3 -m zipfile -c ../reelmark-app.zip *)
 rm -rf docs; cp -r dist/app docs; touch docs/.nojekyll # GitHub Pages serves docs/

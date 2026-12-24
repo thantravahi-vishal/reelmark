@@ -1,0 +1,37 @@
+// Reelmark for the Scriptable app. Keep this script to yourself: the line below opens your Reelmark library.
+const ACCOUNT = __ACCOUNT__;
+/* Opens Crunchyroll or Netflix in a hidden page of its own, reads your watch history there, and marks what is new in Reelmark.
+   The first time it shows the login page. Your password goes only to that page; this script never sees it. */
+const PAGE = __SERVICES__;
+const SITES = { Crunchyroll: ['https://www.crunchyroll.com/', 'https://www.crunchyroll.com/login'], Netflix: ['https://www.netflix.com/settings/viewed', 'https://www.netflix.com/login'] };
+const asked = String(args.shortcutParameter || '').trim().toLowerCase(), byItself = asked !== '', name = asked === 'netflix' ? 'Netflix' : 'Crunchyroll', KEY = 'reelmark since ' + name;
+
+async function tell(title, body) { console.log(title + '. ' + body); const n = new Notification(); n.title = title; n.body = body; await n.schedule(); }
+async function history(web, since) {
+  await web.loadURL(SITES[name][0]);
+  return JSON.parse(await web.evaluateJavaScript('(() => {' + PAGE + '\n' + name + '.history(' + since + ').then(l => completion(JSON.stringify({ list: l })), e => completion(JSON.stringify({ error: String(e.message || e) }))); })(); 0', true));
+}
+async function send(items) {
+  const r = new Request(ACCOUNT.url + '?f=scrobble&k=' + encodeURIComponent(ACCOUNT.k)); r.method = 'POST'; r.headers = { 'Content-Type': 'text/plain' }; r.body = JSON.stringify({ items });
+  let j; try { j = JSON.parse(await r.loadString()); } catch (e) { throw new Error('Your library could not be reached. It will try again next time.'); }
+  if (j.error) throw new Error(/no longer valid/.test(j.error) ? 'Copy the script from Reelmark again, because its login has ended.' : j.error); if (!j.items) throw new Error('Your Google script needs its newest version.'); return j.items;
+}
+async function run() {
+  const web = new WebView(), since = Keychain.contains(KEY) ? +Keychain.get(KEY) : Date.now() - 14 * 864e5; let r = await history(web, since);
+  if (/answer 40/.test(r.error || '')) { // not logged in here yet
+    await web.loadURL(SITES[name][1]); await web.present(true); r = await history(web, since);
+    if (/answer 40/.test(r.error || '')) throw new Error('You are not logged in to ' + name + ' yet. Run this again and log in.');
+  }
+  if (r.error) throw new Error('The ' + name + ' history could not be read (' + r.error + ').');
+  const list = r.list.map(i => ({ ...i, service: name })).sort((a, b) => a.at - b.at), n = { marked: 0, known: 0, waiting: 0, none: 0 }, done = [];
+  for (let i = 0; i < list.length; i += 20) {
+    const some = list.slice(i, i + 20); (await send(some)).forEach((x, k) => { n[x in n ? x : 'none']++; if (x === 'marked') done.push(some[k].type === 'movie' ? some[k].title : some[k].title + ' S' + some[k].season + ' E' + some[k].episode); });
+    Keychain.set(KEY, String(some[some.length - 1].at)); // only what has arrived counts as done
+  }
+  const more = [n.waiting ? n.waiting + ' more will be added when you open Reelmark.' : '', n.none ? n.none + ' not found in your library.' : ''].filter(Boolean).join(' ');
+  if (done.length || more) await tell(done.length ? done.length + ' marked from ' + name : name + ' history read', [done.slice(-5).join(', '), more].filter(Boolean).join('. '));
+  else if (byItself) console.log('Up to date.'); else await tell('Up to date', 'Nothing new on ' + name + '.');
+}
+try { await run(); } catch (e) { await tell('Reelmark could not update', String(e.message || e)); }
+Script.complete();
+if (byItself) App.close(); // started by an automation, so get out of the way
