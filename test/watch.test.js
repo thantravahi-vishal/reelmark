@@ -122,3 +122,11 @@ test('one broken library does not stop the others', async () => {
   const { x, sam } = two(), T = x.G.t, a = await phone(); x.G.world = world({}); x.post('push', { rev: 0, state: lib([tv(1, 'Mine', [T + 2 * 6e4]), 'watching']) }); sam('push', { rev: 0, state: lib([tv(2, 'Theirs', [T + 6e4]), 'watching']) }); x.post('pushSave', { sub: a.sub });
   x.files[Object.keys(x.files).find(k => k !== 'f')] = '{broken'; x.g.tick(); assert.equal(x.sent.length, 1); assert.match(x.G.warn, /^Problem for p/); assert.ok(!x.G.lock);
 });
+
+test('a shared list shows only its own titles, follows changes, and closes', () => {
+  const { x, any, sam } = two(), s = lib([tv(1, 'On list', []), 'watching'], [tv(2, 'Private', []), 'watching']); s.items.tv1.rating = 9; s.items.tv1.img = 'https://image.tmdb.org/t/p/w342/a.jpg'; s.lists.la = { id: 'la', name: 'Best', items: ['tv1'], updated: 1 }; x.post('push', { rev: 0, state: s });
+  const id = x.post('share', { list: 'la' }).id, l = any('shared', { id }); assert.equal(x.post('share', { list: 'la' }).id, id); assert.deepEqual(l.items, [['tv1', 'On list', 'tv', s.items.tv1.year || 0, 'ma.jpg']]); assert.equal(core.fullImg('ma.jpg'), s.items.tv1.img); assert.equal(core.fullImg('m../../x'), ''); assert.doesNotMatch(JSON.stringify(l), /Private|rating/);
+  const r = x.post('pull'); r.state.lists.la.items.push('tv2'); r.state.lists.la.updated = 2; x.post('push', r); x.G.t += 181e3; assert.equal(any('shared', { id }).items.length, 2);
+  assert.match(sam('share', { list: 'la' }).error, /not in your account/); sam('unshare', { list: 'la' }); assert.ok(any('shared', { id }).name); assert.match(any('share', { list: 'la' }).error, /no longer valid/); for (const bad of ['', 'x', null, '0'.repeat(20)]) assert.match(any('shared', { id: bad }).error, /no longer shared/);
+  x.post('unshare', { list: 'la' }); assert.match(any('shared', { id }).error, /no longer shared/);
+});

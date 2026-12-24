@@ -1,7 +1,7 @@
 
 /* ---------- people: each one has their own login, library, notifications and emails. The owner of this script is '' ---------- */
 var who = '', MAX_PEOPLE = 6;
-var SHARED = /^(folder|pushD|pushPub|waited|people|invites|resetUntil|jwt .*|fail .*)$/; // everything else is kept apart for each person
+var SHARED = /^(folder|pushD|pushPub|waited|people|invites|shares|resetUntil|jwt .*|fail .*)$/; // everything else is kept apart for each person
 function props() {
   var p = PropertiesService.getScriptProperties(), n = function (k) { return !who || SHARED.test(k) ? k : who + ':' + k; };
   return { getProperty: function (k) { return p.getProperty(n(k)); }, setProperty: function (k, v) { p.setProperty(n(k), v); }, deleteProperty: function (k) { p.deleteProperty(n(k)); },
@@ -78,6 +78,24 @@ function removePerson(b) {
   return locked(function () {
     var p = people().filter(function (x) { return x.id && x.id === b.id; })[0]; if (!p) throw new Error('This account was already removed.');
     var s = PropertiesService.getScriptProperties(); s.getKeys().forEach(function (k) { if (k.indexOf(p.id + ':') === 0 || k === 'fail ' + p.name) s.deleteProperty(k); });
-    people(people().filter(function (x) { return x.id !== p.id; })); invites(invites().filter(function (x) { return x.id !== p.id; })); return listPeople();
+    people(people().filter(function (x) { return x.id !== p.id; })); invites(invites().filter(function (x) { return x.id !== p.id; })); shares(shares().filter(function (x) { return x.who !== p.id; })); return listPeople();
   });
+}
+
+/* Shared lists. Each has a code that cannot be guessed; the page shows the list as it is now, never the rest of the library. */
+function shares(v) { if (v) props().setProperty('shares', JSON.stringify(v)); return JSON.parse(props().getProperty('shares') || '[]'); }
+function share(b) {
+  return locked(function () {
+    var s = readLibrary(), id = String(b.list || '').slice(0, 60); if (!s || !sharedList(s, id)) throw new Error('This list is not in your account yet. Tap Sync now in Setup, then share it again.');
+    var l = shares(), x = l.filter(function (x) { return x.who === who && x.list === id; })[0];
+    if (!x) { if (l.length >= 60) throw new Error('You have 60 shared lists. Stop sharing one first.'); x = { id: Utilities.getUuid().replace(/-/g, '').slice(0, 20), who: who, list: id }; shares(l.concat([x])); }
+    return { id: x.id };
+  });
+}
+function unshare(b) { return locked(function () { shares(shares().filter(function (x) { if (x.who !== who || x.list !== b.list) return true; CacheService.getScriptCache().remove('list ' + x.id); return false; })); return { ok: true }; }); }
+function shared(b) { // anyone may ask this, without logging in
+  who = ''; var gone = 'This list is no longer shared.', id = String(b.id || ''), x = /^[0-9a-f]{20}$/.test(id) && shares().filter(function (x) { return x.id === id; })[0]; if (!x) throw new Error(gone);
+  var c = CacheService.getScriptCache(), old = c.get('list ' + id); if (old) return JSON.parse(old);
+  var l = as(x.who, function () { var s = readLibrary(); return s && sharedList(s, x.list); }); if (!l) throw new Error(gone);
+  var t = JSON.stringify(l); if (t.length < 30000) c.put('list ' + id, t, 180); return l; // saves opening the library again for every visitor
 }

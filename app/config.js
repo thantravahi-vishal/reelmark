@@ -1,0 +1,1 @@
+const HOME = 'https://script.google.com/macros/s/AKfycbzXmyoLJVF5zstCdJE3tad_yR6LWRJEGPlELGMAIRJVQG1lr5qukfmWS8rJha3PBgCr/exec'; // where the accounts and shared lists are kept. Not a secret: it opens no library without a password.

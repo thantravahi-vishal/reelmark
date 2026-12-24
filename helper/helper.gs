@@ -61,11 +61,11 @@ function doPost(e) {
       else if (/name="payload"/.test(text)) text = text.split('name="payload"')[1].replace(/^[\s\S]*?\r?\n\r?\n/, '').split(/\r?\n--/)[0];
       return json(scrobble(JSON.parse(text)));
     }
-    var b = JSON.parse(text); who = ''; if (b.do === 'login') return json(login(b)); if (b.do === 'join') return json(join(b));
+    var b = JSON.parse(text); who = ''; if (b.do === 'login') return json(login(b)); if (b.do === 'join') return json(join(b)); if (b.do === 'shared') return json(shared(b));
     if (!allowed(b.k)) return json({ error: 'This helper link is no longer valid.' });
     var f = { ping: function () { return { ok: true }; }, pull: function () { return locked(function () { return { rev: rev(), state: readLibrary() }; }); }, push: push, clearInbox: function (b) { return locked(function () { inbox(inbox().filter(function (x) { return b.ts.indexOf(x.ts) < 0; })); return { ok: true }; }); },
       backup: function () { saveBackup(); return { ok: true }; }, note: function () { return JSON.parse(props().getProperty('note') || '{}'); }, pushSave: pushSave, pushDrop: pushDrop, pushTest: pushTest, malLogin: malLogin, malList: malList, malUpdate: malUpdate,
-      account: account, setEmail: setEmail, logoutOthers: logoutOthers, listPeople: listPeople, invite: invite, removePerson: removePerson }[b.do];
+      account: account, setEmail: setEmail, logoutOthers: logoutOthers, listPeople: listPeople, invite: invite, removePerson: removePerson, share: share, unshare: unshare }[b.do];
     return json(f ? f(b) : { error: 'Unknown request.' });
   } catch (x) { return json({ error: String(x.message || x) }); }
 }

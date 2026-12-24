@@ -67,13 +67,14 @@ async function nameAnime(id) { try { const r = await Api.animeTitles(S.items[id]
 
 /* ---------- home ---------- */
 const eps = it => (it.eps || []);
+const leftOf = i => { const p = progress(i, now()); return p.aired - p.seen; };
 function viewHome() {
   const all = Object.values(S.items).filter(i => i.list), t = now();
   if (!all.length) return h`<div class="empty"><h3>Your library is empty</h3><p>Search for something you are watching, or bring your history from another tracker.</p><div class="row" style="justify-content:center"><a class="btn" href="#discover">Find a title</a><a class="btn soft" href="#setup">Import history</a></div></div>
     ${!Api.hasMovies() ? keyCard() : ''}`;
   const next = schedule(S, t, t + 120 * DAY, ['watching', 'plan', 'done'])[0];
   const up = all.filter(i => !isMovie(i) && (i.list === 'watching' || activeRewatch(i))).map(i => ({ i, e: nextEp(i, t) })).filter(x => x.e).sort((a, b) => lastSeen(b.i) - lastSeen(a.i));
-  const missed = animeFirst(up.filter(x => epTime(x.e) > t - 14 * DAY), x => x.i), queue = animeFirst([...up, ...all.filter(i => isMovie(i) && activeRewatch(i)).map(i => ({ i }))], x => x.i);
+  const missed = animeFirst(up.filter(x => epTime(x.e) > t - 14 * DAY), x => x.i), queue = animeFirst([...up, ...all.filter(i => isMovie(i) && activeRewatch(i)).map(i => ({ i }))].sort((a, b) => leftOf(a.i) - leftOf(b.i)), x => x.i); // anime first, then whatever is closest to finished
   const soon = schedule(S, t, t + 14 * DAY).slice(next ? 1 : 0, 9), recent = events(S).filter(e => e.ts).slice(0, 10);
   return h`${next ? hero(next) : ''}
   <h2>Up next</h2>${queue.length ? h`<div class="queue">${queue.slice(0, ui.moreUp ? 200 : 6).map(x => ticket(x.i, x.e))}</div>` : h`<p class="dim">You are caught up on everything you are watching.</p>`}
@@ -355,14 +356,22 @@ function ask(title, body, yes, fn) { dialog(h`<h2>${title}</h2><p>${body}</p><di
 const b64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
 const un64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 async function pack(o) { return 'RM1.' + b64(new Uint8Array(await new Response(new Blob([JSON.stringify(o)]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer())); }
-async function unpack(s) { const m = String(s).match(/RM1\.([\w-]+)/); if (!m) throw new Error('That is not a Reelmark code.'); try { return JSON.parse(new TextDecoder().decode(await inflate(un64(m[1]), 'deflate-raw'))); } catch (e) { throw new Error('That code is damaged or cut short. Copy all of it and try again.'); } }
+async function unpack(s) { const m = String(s).match(/RM1\.([\w-]+)/); if (!m) throw new Error('That is not a Reelmark link or code.'); try { return JSON.parse(new TextDecoder().decode(await inflate(un64(m[1]), 'deflate-raw'))); } catch (e) { throw new Error('That code is damaged or cut short. Copy all of it and try again.'); } }
 async function copy(text, msg) { try { await navigator.clipboard.writeText(text); toast(msg || 'Copied'); } catch (e) { dialog(h`<h2>Copy this</h2><textarea rows="6" readonly>${text}</textarea><div class="row end" style="margin-top:12px"><button class="btn" data-do="close">Close</button></div>`); } }
 async function share(text) { if (navigator.share && !DEMO) { try { await navigator.share({ text }); return; } catch (e) { if (e.name === 'AbortError') return; } } copy(text, 'Copied. Paste it anywhere to share.'); }
+/* A list becomes a web page. With an account the link is short and the page follows the list; without one, the whole list travels inside the link. */
+async function shareList(id) {
+  if (!sharedList(S, id).items.length) throw new Error('Add a title to this list first.');
+  const page = location.origin + location.pathname.replace(/[^/]*$/, '') + 'list.html#'; let url = '', live = false;
+  if (local.helper && !local.expired) { await syncNow(true); try { url = page + (await helper('share', { list: id })).id; live = true; } catch (e) { if (!/Unknown request/.test(e.message)) throw e; } } // "Unknown request" is an older helper script
+  if (!url) { const l = sharedList(S, id); url = page + await pack(l); if (url.length > 6000) { l.items.forEach(i => i.pop()); url = page + await pack(l); } }
+  dialog(h`<h2>Your list is a web page</h2><p>Anyone with the link can see the titles, without an account. ${live ? 'The page follows your changes to the list within a few minutes.' : 'Later changes to the list need a new link.'}</p><div class="row"><a class="btn" href="${url}" target="_blank" rel="noopener">Open the page</a><button class="btn soft" data-do="copyshare" data-v="${url}">Copy link</button>${navigator.share ? h`<button class="btn soft" data-do="sendshare" data-v="${url}">${icon('share')}Send</button>` : ''}</div><div class="row" style="justify-content:space-between;margin-top:14px">${live ? h`<button class="btn soft" data-do="unshare" data-id="${id}">Stop sharing</button>` : h`<span></span>`}<button class="btn soft" data-do="close">Done</button></div>`);
+}
 const cleanName = s => String(s || '').slice(0, 80);
 async function useCode(s) {
-  const o = await unpack(s), okId = i => typeof i === 'string' && /^(tv|mv|x)\d+$/.test(i);
+  const short = String(s).match(/(?:list\.html#|^\s*)([0-9a-f]{20})\s*$/m), o = short ? await call(HOME, { do: 'shared', id: short[1] }) : await unpack(s), okId = i => typeof i === 'string' && /^(tv|mv|x)\d+$/.test(i);
   if (o.t === 'profile') { const f = { id: 'f' + hash(o.name), name: cleanName(o.name), items: (o.items || []).filter(i => okId(i[0])).map(i => [i[0], String(i[1]), KINDS[i[2]] ? i[2] : 'tv', +i[3] || 0, STATUS[i[4]] ? i[4] : '', +i[5] || 0, +i[6] || 0]), updated: now() }; S.friends[f.id] = f; delete S.deleted[f.id]; save(); render(); toast(f.name + ' added'); }
-  else if (o.t === 'list') { const l = { id: 'l' + uid(), name: cleanName(o.name), note: String(o.note || '').slice(0, 300), by: cleanName(o.by), items: [], refs: {}, updated: now() }; (o.items || []).filter(i => okId(i[0])).forEach(i => { l.items.push(i[0]); l.refs[i[0]] = { id: i[0], title: String(i[1]), kind: KINDS[i[2]] ? i[2] : 'tv', year: +i[3] || 0, ids: {} }; keep(l.refs[i[0]]); }); S.lists[l.id] = l; save(); location.hash = '#l-' + l.id; }
+  else if (o.t === 'list') { const l = { id: 'l' + uid(), name: cleanName(o.name), note: String(o.note || '').slice(0, 300), by: cleanName(o.by), items: [], refs: {}, updated: now() }; (o.items || []).filter(i => okId(i[0])).forEach(i => { l.items.push(i[0]); l.refs[i[0]] = { id: i[0], title: String(i[1]), kind: KINDS[i[2]] ? i[2] : 'tv', year: +i[3] || 0, img: fullImg(i[4]), ids: {} }; keep(l.refs[i[0]]); }); S.lists[l.id] = l; save(); location.hash = '#l-' + l.id; }
   else throw new Error('That is not a Reelmark code.');
 }
 let pasted = '';
@@ -466,8 +475,10 @@ const DO = {
   tolist(d) { const ls = Object.values(S.lists).filter(l => !l.auto); dialog(h`<h2>Add to a list</h2>${ls.map(l => h`<label class="tick"><input type="checkbox" data-inlist="${l.id}" data-id="${d.id}" ${raw((l.items || []).includes(d.id) ? 'checked' : '')}>${l.name}</label>`)}${ls.length ? '' : h`<p>You have no lists yet.</p>`}<div class="row end"><button class="btn soft" data-do="newlist">New list</button><button class="btn" data-do="close">Done</button></div>`); },
   newlist() { listDialog({}); }, editlist(d) { listDialog(S.lists[d.id]); },
   dellist(d) { const l = S.lists[d.id]; delete S.lists[d.id]; S.deleted[d.id] = now(); save(); location.hash = '#lists'; toast('List deleted', () => { l.updated = now(); delete S.deleted[l.id]; S.lists[l.id] = l; save(); render(); }); },
-  async sharelist(d) { const fav = d.id === 'favourites', l = fav ? { name: 'Favourites' } : S.lists[d.id], it = fav ? Object.values(S.items).filter(i => i.fav && i.list) : listItems(S, l); share(l.name + ': ' + it.slice(0, 10).map(T).join(', ') + (it.length > 10 ? ' and more' : '') + '\n\nAdd it in Reelmark with this code:\n' + await pack({ v: 1, t: 'list', name: l.name, note: l.note, by: S.settings.name, items: it.map(i => [i.id, i.title, i.kind, i.year || 0]) })); },
-  addcode() { dialog(h`<h2>Add a shared list</h2><form data-form="code"><label class="field">Paste the code<textarea id="code" rows="4" required></textarea></label><div class="row end"><button type="button" class="btn soft" data-do="close">Cancel</button><button class="btn">Add</button></div></form>`); },
+  async sharelist(d, el) { el.disabled = true; try { await shareList(d.id); } finally { el.disabled = false; } },
+  async copyshare(d, el) { await copy(d.v, 'Link copied'); el.textContent = 'Copied'; }, sendshare(d) { share(d.v); },
+  async unshare(d) { await helper('unshare', { list: d.id }); $('#dlg').close(); toast('The page is closed. The old link no longer works.'); },
+  addcode() { dialog(h`<h2>Add a shared list</h2><form data-form="code"><label class="field">Paste the link you were sent<textarea id="code" rows="4" required></textarea></label><div class="row end"><button type="button" class="btn soft" data-do="close">Cancel</button><button class="btn">Add</button></div></form>`); },
   async myprofile() { share('Compare what we both want to watch. Paste this in Reelmark, under Friends:\n' + await pack(shareProfile(S))); },
   unfriend(d) { const f = S.friends[d.id]; delete S.friends[d.id]; S.deleted[d.id] = now(); save(); render(); toast(f.name + ' removed', () => { delete S.deleted[f.id]; f.updated = now(); S.friends[f.id] = f; save(); render(); }); },
   share(d) { const it = item(d), e = !isMovie(it) && events({ items: { x: it } })[0]; share([it.list === 'done' ? 'I watched ' : it.list === 'watching' ? 'I am watching ' : '', T(it), it.year ? ' (' + it.year + ')' : '', e && e.ep && it.list === 'watching' ? ', up to ' + epLabel(e.ep) : '', it.rating ? '. My rating: ' + it.rating + '/10' : ''].join('') + (it.memo ? '\n' + it.memo : '') + (it.review ? '\n\n' + it.review : '')); },

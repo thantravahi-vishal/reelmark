@@ -134,6 +134,16 @@ function listItems(state, l) {
     : (l.items || []).map(id => state.items[id] || (l.refs && l.refs[id])).filter(Boolean);
 }
 
+/* What someone sees when a list is shared: names and posters, nothing about what you watched or rated. */
+const POSTERS = { m: 'https://image.tmdb.org/t/p/w342/', z: 'https://static.tvmaze.com/uploads/images/' };
+const shortImg = u => { for (const k in POSTERS) if (String(u || '').indexOf(POSTERS[k]) === 0) return k + u.slice(POSTERS[k].length); return ''; };
+const fullImg = c => /^[mz][\w\/.-]+$/.test(c || '') && c.indexOf('..') < 0 ? POSTERS[c[0]] + c.slice(1) : '';
+function sharedList(state, id) {
+  const l = id === 'favourites' ? { name: 'Favourites' } : state.lists[id]; if (!l) return null;
+  const items = id === 'favourites' ? Object.values(state.items).filter(i => i.fav && i.list) : listItems(state, l);
+  return { v: 1, t: 'list', name: l.name, note: l.note || '', by: state.settings.name || '', items: items.slice(0, 500).map(i => [i.id, titleOf(i, i.kind === 'anime' ? state.settings.titleLang : 'en'), i.kind, i.year || 0, shortImg(i.img)]) };
+}
+
 // Facts from the title services, as opposed to what you did with a title.
 const CATALOGUE = ['title', 'year', 'premiered', 'genres', 'network', 'country', 'runtime', 'img', 'summary', 'siteRating', 'ended', 'eps', 'cast', 'directors', 'fetched'];
 /* ---------- combining copies from two devices: the newest change to each title wins ---------- */
@@ -342,4 +352,4 @@ function applyScrobble(state, q, ts) {
   return e ? mark(it, [epKey(e)], ts, ts) : null;
 }
 
-if (typeof module !== 'undefined') module.exports = { CATALOGUE, epLabel, schedule, progress, newState, nextEp, upcomingEp, progress, mark, unmark, startRewatch, events, stats, mergeStates, schedule, makeICS, makeListCSV, makeHistoryCSV, makeRSS, shareProfile, compareWith, rankRecs, malPlan, malApply, readScrobble, findItem, applyScrobble, matchesRules, listItems, sortItems, plainTitle, epKey, epTime, isMovie, activeRewatch, titleOf, localDay, touch, seedsOf, isCaughtUp, streaks, DAY };
+if (typeof module !== 'undefined') module.exports = { sharedList, shortImg, fullImg, CATALOGUE, epLabel, schedule, progress, newState, nextEp, upcomingEp, progress, mark, unmark, startRewatch, events, stats, mergeStates, schedule, makeICS, makeListCSV, makeHistoryCSV, makeRSS, shareProfile, compareWith, rankRecs, malPlan, malApply, readScrobble, findItem, applyScrobble, matchesRules, listItems, sortItems, plainTitle, epKey, epTime, isMovie, activeRewatch, titleOf, localDay, touch, seedsOf, isCaughtUp, streaks, DAY };

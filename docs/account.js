@@ -1,5 +1,4 @@
 /* Logging in: one page for coming back, one for people who were invited, and the account part of Setup. */
-const HOME = 'https://script.google.com/macros/s/AKfycbzXmyoLJVF5zstCdJE3tad_yR6LWRJEGPlELGMAIRJVQG1lr5qukfmWS8rJha3PBgCr/exec'; // where the accounts are kept. Not a secret: it opens nothing without a password.
 const EXEC = /^https:\/\/script\.google\.com\/(?:a\/)?macros\/(?:[\w.-]+\/)?s\/([\w-]{3,200})\/exec/;
 const address = id => 'https://script.google.com/macros/s/' + id + '/exec', site = () => location.origin + location.pathname;
 let gate = { mode: 'login', code: '', busy: false }; // code: an invite, kept only until it is used
@@ -15,6 +14,7 @@ const emptyLibrary = () => !Object.keys(S.items).length;
 const gated = () => !DEMO && !connected() && !local.solo && emptyLibrary();
 /* Takes an invite link out of the address bar, so the invite does not stay in the history. */
 function takeLink() {
+  const add = !DEMO && location.hash.match(/^#add=([\w.-]+)$/); if (add) { history.replaceState(null, '', '#lists'); if (!gated()) useCode(add[1]).catch(e => toast(e.message)); return; }
   const l = !DEMO && readLink(location.hash); if (!l) { if (connected() && location.hash === '#login') history.replaceState(null, '', '#home'); return; }
   gate = { mode: l.mode, code: l.code, base: l.base, busy: false }; history.replaceState(null, '', '#login');
 }
