@@ -1,7 +1,8 @@
 // Reelmark: reads your own watch history on the Crunchyroll, Netflix or Prime Video page you are logged in to, and hands it to the shortcut. It sends nothing anywhere else.
 (async () => {
-  const began = Date.now(), KEY = 'reelmark-page', host = location.hostname, DONE = .85;
-  const call = (path, o) => fetch('https://' + (/primevideo/.test(host) ? 'www.primevideo.com' : /netflix/.test(host) ? 'www.netflix.com' : 'www.crunchyroll.com') + '/' + path, { credentials: 'include', ...o });
+  const KEY = 'reelmark-page', BEAT = 'reelmark-beat', host = location.hostname, DONE = .85;
+  const within = (ms, p) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('The site took too long to answer. Try again.')), ms))]);
+  const call = (path, o) => within(15000, fetch('https://' + (/primevideo/.test(host) ? 'www.primevideo.com' : /netflix/.test(host) ? 'www.netflix.com' : 'www.crunchyroll.com') + '/' + path, { credentials: 'include', ...o }));
   const why = async r => { let c = ''; try { const j = await r.json(); c = j.code || j.error || ''; } catch (e) { } return r.status + (typeof c === 'string' && c ? ' ' + c : ''); };
   const many = (n, f) => Promise.all(Array.from({ length: n }, (_, i) => f(i)));
   const inPage = find => find([...document.scripts].map(s => s.textContent).join('\n'));
@@ -80,14 +81,30 @@
     },
   };
 
+  const get = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } };
+  // A line at the top of the page says how far it is, because reading can outlast the shortcut.
+  const show = (text, end) => { try { let b = document.getElementById('reelmark-note'); if (!b) { b = document.createElement('div'); b.id = 'reelmark-note'; Object.assign(b.style, { position: 'fixed', top: '12px', left: '12px', right: '12px', zIndex: 2147483647, padding: '14px 18px', borderRadius: '16px', background: '#2f4dff', color: '#fff', font: '600 16px/1.4 -apple-system, sans-serif' }); b.onclick = () => b.remove(); document.documentElement.append(b); } b.textContent = text; b.style.background = end === 'bad' ? '#c0341d' : '#2f4dff'; } catch (e) { } };
+  let told = false; const tell = x => { if (!told) { told = true; completion(x); } };
+  const hand = st => { tell(JSON.stringify({ reelmark: 1, from: st.from, more: !!st.next, items: st.items })); st.next ? set(KEY, { from: st.from, at: Date.now(), next: st.next, items: [] }) : localStorage.removeItem(KEY); show('Reelmark: copied ' + st.items.length + ' from ' + st.from + '. Go to Reelmark and tap Paste my history.'); };
+
   try {
     const [from, service] = [['Crunchyroll', Crunchyroll, /(^|\.)crunchyroll\.com$/], ['Netflix', Netflix, /(^|\.)netflix\.com$/], ['Prime Video', Prime, /(^|\.)primevideo\.com$/]].find(x => x[2].test(host)) || [];
     if (!service) throw new Error('Open crunchyroll.com, netflix.com or primevideo.com in Safari first, then run this again.');
-    // iPhones stop a script after a few seconds, so a very long history is read in parts. A run within the hour carries on from there.
-    let saved = {}; try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { } let next = saved.at > Date.now() - 36e5 ? saved.next : 0; const items = []; let some = false;
-    await service.start();
-    do { try { const r = await service.read(next); items.push(...r.items); next = r.next; some = true; } catch (e) { if (!some) { localStorage.removeItem(KEY); throw e; } break; } } while (next && Date.now() - began < 3000);
-    next ? localStorage.setItem(KEY, JSON.stringify({ at: Date.now(), next })) : localStorage.removeItem(KEY);
-    completion(JSON.stringify({ reelmark: 1, from, more: !!next, items }));
-  } catch (e) { completion('Reelmark: ' + (e.message || e)); }
+    let st = get(KEY); if (!st || st.from !== from || !(st.at > Date.now() - 6e5)) st = { from, at: Date.now(), next: 0, items: [] };
+    if (st.done) return hand(st);
+    // iPhones stop a shortcut after a few seconds. Answer before that; the page goes on reading, and the next run picks up what it found.
+    setTimeout(() => tell('Reelmark: Still reading your ' + from + ' history. Go back to that page in Safari. When the blue line there says Ready, tap Share, then Reelmark once more.'), 2500);
+    if (get(BEAT) > Date.now() - 2500) return; // an earlier run is still reading on this page
+    const beat = setInterval(() => set(BEAT, Date.now()), 800); set(BEAT, Date.now());
+    const say = () => show('Reelmark: reading your ' + from + ' history, ' + st.items.length + ' so far. Keep this page open.'); say();
+    try {
+      let some = st.items.length; await service.start();
+      do {
+        try { const r = await service.read(st.next); st.items.push(...r.items); st.next = r.next; some = 1; } catch (e) { if (!some) { localStorage.removeItem(KEY); throw e; } break; }
+        st.at = Date.now(); set(KEY, st); say();
+      } while (st.next);
+    } finally { clearInterval(beat); localStorage.removeItem(BEAT); }
+    if (!told) return hand(st);
+    st.done = 1; st.at = Date.now(); set(KEY, st); show('Reelmark: Ready, ' + st.items.length + ' found. Tap Share, then Reelmark once more.');
+  } catch (e) { const t = 'Reelmark: ' + (e.message || e); show(t, 'bad'); tell(t); }
 })();
