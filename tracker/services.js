@@ -22,7 +22,7 @@ const Netflix = {
     const out = []; this.guid = ''; this.mine = mine || '';
     for (let pg = 0; pg < 5; pg++) {
       const l = await this.part(pg);
-      for (const x of l) { if (!(x.date > since)) return out; if (x.duration && x.bookmark != null && x.bookmark < x.duration * .85) continue; const i = await this.info(x.movieID); if (i) out.push({ ...i, at: x.date }); }
+      for (const x of l) { if (!(x.date > since)) return out; if (x.duration && x.bookmark != null && x.bookmark < x.duration * .7) continue; const i = await this.info(x.movieID); if (i) out.push({ ...i, at: x.date }); }
       if (l.length < 20) break;
     }
     return out;
@@ -43,7 +43,7 @@ const Crunchyroll = {
     const out = [];
     for (let pg = 1; pg < 6; pg++) {
       const l = (await this.ask('{me}/watch-history?page_size=50&page=' + pg + '&locale=en-US')).data || [];
-      for (const x of l) { const at = Date.parse(x.date_played); if (!(at > since)) return out; const d = x.panel && x.panel.episode_metadata && x.panel.episode_metadata.duration_ms; if (!x.fully_watched && !(d && x.playhead * 1000 > d * .85)) continue; const i = this.read(x.panel); if (i) out.push({ ...i, at }); }
+      for (const x of l) { const at = Date.parse(x.date_played); if (!(at > since)) return out; const d = x.panel && x.panel.episode_metadata && x.panel.episode_metadata.duration_ms; if (!x.fully_watched && !(d && x.playhead * 1000 > d * .7)) continue; const i = this.read(x.panel); if (i) out.push({ ...i, at }); }
       if (l.length < 50) break;
     }
     return out;

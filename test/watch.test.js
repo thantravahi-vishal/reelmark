@@ -89,11 +89,11 @@ test('the helper avoids syntax that Google cannot save', () => { const s = fs.re
 const PW = c => c.repeat(43), as = (x, k) => (d, o) => JSON.parse(x.g.doPost({ parameter: {}, postData: { contents: JSON.stringify({ k, do: d, ...o }) } }).t);
 const two = () => { const x = google(), any = as(x); x.post('account', { name: 'Owner', pass: PW('a') }); const code = x.post('invite').code, r = any('join', { code, name: 'sam', pass: PW('b'), email: 'sam@example.com' }); return { x, any, code, r, sam: as(x, r.token) }; };
 test('an old one-person helper keeps its link and library after the update', () => {
-  const x = google(); x.post('push', { rev: 0, state: lib([tv(1, 'Mine', []), 'watching']) }); assert.deepEqual(Object.keys(x.P).filter(k => /:/.test(k)), []); const r = x.post('pull'); assert.ok(r.state.items.tv1); assert.deepEqual(x.post('push', r).me, { name: '', owner: true, email: '' });
+  const x = google(); x.post('push', { rev: 0, state: lib([tv(1, 'Mine', []), 'watching']) }); assert.deepEqual(Object.keys(x.P).filter(k => /:/.test(k)), []); const r = x.post('pull'); assert.ok(r.state.items.tv1); assert.deepEqual(x.post('push', r).me, { reads: {}, name: '', owner: true, email: '' });
   x.post('account', { name: 'Owner', pass: PW('a') }); const l = as(x)('login', { name: ' OWNER ', pass: PW('a') }); assert.ok(as(x, l.token)('pull').state.items.tv1); assert.ok(!JSON.stringify(x.P).includes(PW('a')));
 });
 test('people cannot see or change each other\'s library', async () => {
-  const { x, any, code, r, sam } = two(); assert.deepEqual(r.me, { name: 'sam', owner: false, email: 'sam@example.com' }); assert.match(any('join', { code, name: 'eve', pass: PW('c') }).error, /already used/);
+  const { x, any, code, r, sam } = two(); assert.deepEqual(r.me, { reads: {}, name: 'sam', owner: false, email: 'sam@example.com' }); assert.match(any('join', { code, name: 'eve', pass: PW('c') }).error, /already used/);
   x.post('push', { rev: 0, state: lib([tv(1, 'Mine', []), 'watching']), cfg: { tmdb: 'tmdbkey' } }); assert.equal(sam('pull').state, null); sam('push', { rev: 0, state: lib([tv(2, 'Theirs', []), 'watching']) });
   assert.deepEqual(Object.keys(x.post('pull').state.items), ['tv1']); assert.deepEqual(Object.keys(sam('pull').state.items), ['tv2']); assert.equal(any('login', { name: 'sam', pass: PW('b') }).cfg.tmdb, 'tmdbkey');
   for (const c of ['invite', 'listPeople', 'removePerson']) assert.match(sam(c, { id: '' }).error, /Only the owner/); for (const k of [undefined, '', 'x', null, r.token.slice(1)]) assert.match(as(x, k)('pull').error, /no longer valid/);
