@@ -515,7 +515,6 @@ function render() {
   const row = $('#seasons'), cur = row && row.querySelector('[aria-pressed=true]'); if (cur) row.scrollLeft = cur.offsetLeft - row.offsetLeft - (row.clientWidth - cur.offsetWidth) / 2;
   scrollTo(0, same ? y : sub ? 0 : [...TABS, ...TOPS.flat()].some(t => t[0] === x) ? scrolls[x] || 0 : 0);
   if (same) document.querySelectorAll('.shelf[id]').forEach(e => { if (slid[e.id]) e.scrollLeft = slid[e.id]; });
-  if (x === 'home' && !DEMO) try { const l = [...new Set([...document.querySelectorAll('#view .shelf .poster img')].map(i => i.src))].slice(0, 12); if (l.length) localStorage.setItem('reelmark-reel', JSON.stringify(l)); } catch (e) { } // for the opening
   if ($('#pick-anime')) loadPicks();
   if (x === 'search' && ui.find) runSearch();
   if (x === 'discover') {

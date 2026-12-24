@@ -9,8 +9,8 @@ const { chromium, devices } = require('playwright'), { spawn } = require('child_
     p = await open(); const s = Date.now(); await p.locator('#intro').click({ force: true }); await p.waitForFunction(() => !document.getElementById('intro')); ok('a tap skips to the page', Date.now() - s < 2500 && !/#t-/.test(p.url()));
     p = await open({ reducedMotion: 'reduce' }); ok('not shown to people who ask for less motion', !await there(p));
     p = await open({}, c => c.route(/fonts\.g/, r => r.abort())); await p.waitForFunction(() => !document.getElementById('intro')); ok('it works without the font', true);
-    let pics = 0; p = await open({}, async c => { await c.addInitScript(() => localStorage.setItem('reelmark-reel', JSON.stringify(['https://pics.example/1.jpg', 'https://pics.example/gone.jpg']))); await c.route(/pics\.example/, r => { pics++; return /gone/.test(r.request().url()) ? r.abort() : r.fulfill({ contentType: 'image/png', path: 'app/icon-192.png' }); }); });
-    await p.waitForTimeout(650); await p.screenshot({ path: '/tmp/shots/reel.png' }); await p.waitForFunction(() => !document.getElementById('intro')); ok('the reel uses your own posters, and a missing one does no harm', pics > 1);
+    p = await open({}, c => c.addInitScript(() => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (k, o) { return k === 'webgl' ? null : get.call(this, k, o); }; })); ok('without a graphics chip the app opens straight away', !await there(p));
+    p = await open({}, c => c.addInitScript(() => Object.defineProperty(window, 'innerHeight', { get: () => 500 }))); await p.waitForTimeout(700); ok('never stretched, even when the phone reports a wrong height', await p.evaluate(() => { const c = document.getElementById('intro'); return Math.abs(c.width / c.height - c.clientWidth / c.clientHeight) < .01; }));
   } catch (e) { ok(e.message.split('\n')[0], false); }
   console.log(errs.length ? errs : 'no page errors'); await b.close(); srv.kill();
 })();
