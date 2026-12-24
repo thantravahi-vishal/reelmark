@@ -71,7 +71,7 @@ function readJSON(text, name) {
   if (j.v === 1 && j.items && j.settings) return { from: 'Reelmark', state: j };
   const ids = x => ({ imdb: x.imdb || '', tvdb: n0(x.tvdb), tmdb: n0(x.tmdb), mal: n0(x.mal) }), out = [];
   const seasons = (base, list) => (list || []).forEach(s => (s.episodes || []).forEach(e => out.push({ ...base, s: s.number, e: e.number, at: parseWhen(e.watched_at || e.last_watched_at) })));
-  if (j.crunchyroll && Array.isArray(j.items)) return { from: 'Crunchyroll', recs: j.items.filter(x => Array.isArray(x) && x[0]).map(x => x[1] ? { type: 'anime', cr: true, title: String(x[0]), ids: {}, s: +x[1], e: +x[2], name: String(x[3] || ''), at: +x[4] || 0 } : { type: 'movie', cr: true, title: String(x[0]), ids: {}, list: 'done', at: +x[4] || 0 }) };
+  if ((j.crunchyroll || j.reelmark) && Array.isArray(j.items)) return { from: j.from || 'Crunchyroll', recs: j.items.filter(x => Array.isArray(x) && x[0]).map(x => x[1] ? { type: /netflix|prime/i.test(j.from) ? 'show' : 'anime', cr: true, title: String(x[0]), ids: {}, s: +x[1], e: +x[2], name: String(x[3] || ''), at: +x[4] || 0 } : { type: 'movie', cr: true, title: String(x[0]), ids: {}, list: 'done', at: +x[4] || 0 }) };
   if (!Array.isArray(j) && (j.shows || j.movies || j.anime)) { // Simkl backup
     for (const [part, type] of [['shows', 'show'], ['anime', 'anime'], ['movies', 'movie']]) (j[part] || []).forEach(x => simklEntry(x, type, out));
     return { from: 'Simkl', recs: out };
@@ -212,7 +212,11 @@ async function runImport(state, recs, api, tell) {
     if (right(hit)) return hit;
     const found = (await api.search(r.title, film ? 'movie' : '')).filter(right);
     hit = found.find(x => same(x.title, r.title) && (!r.year || Math.abs(x.year - r.year) <= 1 || (p && !film && x.year < r.year)));
-    if (r.cr) return hit || (film ? null : found.find(x => x.kind === 'anime')) || null; // Crunchyroll gives no year, so take only a clear match
+    if (r.cr) { // These histories give no year, so take only a clear match: the same title, or a show that has these episode names.
+      if (hit || film) return hit || null; const names = list.filter(x => plainTitle(x.name).length > 5 && !/^(episode|chapter|part) ?\w+$/.test(plainTitle(x.name)));
+      if (r.type === 'anime') return found.find(x => x.kind === 'anime') || null;
+      for (const f of names.length ? found.slice(0, 3) : []) { const t = await api.get(f.id); if (names.some(x => (t.eps || []).some(e => same(e.name, x.name)))) return f; } return null;
+    }
     if (hit || !p) return hit || found.find(x => r.year && x.year === r.year) || (r.year ? null : found[0]);
     if (film) return null;
     if (p.first && !same(p.first, r.title)) { const f = (await api.search(p.first, '')).filter(right); hit = f.find(x => x.kind === 'anime' && (!r.year || x.year <= r.year + 1)); if (hit) return hit; }

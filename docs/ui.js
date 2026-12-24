@@ -398,19 +398,19 @@ async function call(url, data) {
 }
 /* ---------- notifications ---------- */
 const canPush = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
-// Crunchyroll has no way for other apps to read a history, and turns away requests from servers. Your own Safari can read it, so a shortcut does.
+// These services have no way for other apps to read a history. Your own Safari can, so a shortcut does.
 let crCode = '';
 function phonePanel() {
   if (!crCode && !DEMO) fetch('crunchyroll.js').then(r => r.ok ? r.text() : '').then(t => { crCode = t; }).catch(() => { });
-  return h`<div class="panel"><h3>Crunchyroll history, from your iPhone</h3><p>Marks every episode you have finished on Crunchyroll, on any device, with the day you watched it. No laptop needed.</p>${DEMO ? h`<p class="dim">This works in the real app, not in this preview.</p>` : h`<button class="btn" data-do="crpaste">${icon('paste')}Paste my history</button>
+  return h`<div class="panel"><h3>Watch history, from your iPhone</h3><p>Marks what you have finished on Crunchyroll, Netflix or Prime Video, on any device, with the day you watched it. No laptop needed.</p>${DEMO ? h`<p class="dim">This works in the real app, not in this preview.</p>` : h`<button class="btn" data-do="crpaste">${icon('paste')}Paste my history</button>
   <details style="margin-top:8px"><summary>Set up the shortcut, once</summary><ol class="steps"><li><button class="btn soft" data-do="crcopy">Copy the code</button></li><li>Open the iPhone's Settings, Apps, Shortcuts, Advanced, and turn on Allow Running Scripts.</li><li>In the Shortcuts app tap +, then search for and add <b>Run JavaScript on Web Page</b>. Delete the code in it and paste yours.</li><li>In that same action, tap the dim words <b>Web Page</b> and choose <b>Shortcut Input</b>. Without this the shortcut copies nothing.</li><li>Below it, add the action <b>Copy to Clipboard</b>.</li><li>Name the shortcut Reelmark. If it asks where to show it, choose Share Sheet.</li></ol></details>
-  <details><summary>Each time you want to update</summary><ol class="steps"><li>In Safari, open crunchyroll.com and log in there once.</li><li>Tap Share, then Reelmark, and wait for it to finish.</li><li>Come back here and tap Paste my history.</li></ol></details>`}</div>`;
+  <details><summary>Each time you want to update</summary><ol class="steps"><li>In Safari, open one of these and log in there once: <b>crunchyroll.com</b>, <b>netflix.com/settings/viewed</b> or <b>primevideo.com/settings/watch-history</b>. Choose your own profile.</li><li>Tap Share, then Reelmark, and wait for it to finish.</li><li>Come back here and tap Paste my history. Then do the next service.</li></ol></details>`}</div>`;
 }
 async function crImport(text) {
   const t = String(text || '').trim(); if (/^Reelmark: /.test(t)) throw new Error(t.slice(10)); let j; try { j = JSON.parse(t); } catch (e) { }
-  if (/^\/\/ Reelmark:/.test(t)) throw new Error('Your clipboard still holds the code, not your history. Run the shortcut on crunchyroll.com in Safari, and check that its first action says Shortcut Input.');
-  if (!j || !j.crunchyroll) throw new Error('There is no Crunchyroll history on your clipboard. Run the shortcut on crunchyroll.com in Safari first.');
-  const recs = readJSON(t, 'Crunchyroll').recs; if (!recs.length) throw new Error('Crunchyroll shows no finished episodes on this profile.');
+  if (/^\/\/ Reelmark:/.test(t)) throw new Error('Your clipboard still holds the code, not your history. Run the shortcut on the streaming site in Safari, and check that its first action says Shortcut Input.');
+  if (!j || !(j.crunchyroll || j.reelmark)) throw new Error('There is no watch history on your clipboard. Run the shortcut on the streaming site in Safari first.');
+  const recs = readJSON(t, 'Crunchyroll').recs; if (!recs.length) throw new Error((j.from || 'Crunchyroll') + ' shows nothing finished on this profile.');
   await doImport(recs); if (j.more) { $('#dlg').insertAdjacentHTML('beforeend', '<p><b>Your history is long, so this was the first part.</b> Run the shortcut again and paste once more.</p>'); }
 }
 // The browser tracker (tracker/) marks the page when it is installed and connected.

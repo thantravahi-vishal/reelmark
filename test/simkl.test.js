@@ -91,3 +91,25 @@ test('Crunchyroll: the shortcut reads every page, and carries on where the time 
   let r = JSON.parse(await run()); assert.equal(r.items.length, 2050 - 21); assert.equal(r.more, false); slow = 400; const a = JSON.parse(await run()), b = JSON.parse(await run()), c = JSON.parse(await run()); assert.ok(a.more && b.more && !c.more); assert.equal(new Set([...a.items, ...b.items, ...c.items].map(i => i[2])).size, 2050 - 21); assert.deepEqual(ls, {});
   slow = 0; inPage = false; needDev = true; assert.equal(JSON.parse(await run()).items.length, 2050 - 21); login = false; assert.match(await run(), /^Reelmark: .*step 2, 401 auth\.invalid.*logged in/);
 });
+
+/* ---------- Netflix and Prime Video ---------- */
+const shortcut = (hostname, fetch, o = {}) => new Promise(completion => vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../app/crunchyroll.js'), 'utf8'), { completion, btoa, crypto, Date, fetch, location: { hostname, pathname: '/' }, document: { scripts: [{ textContent: o.script || '' }], cookie: '', documentElement: { innerHTML: o.html || '' } }, localStorage: { getItem: () => null, setItem() { }, removeItem() { } }, DOMParser: class { parseFromString(t) { return { documentElement: { textContent: t.replace(/&#34;/g, '"') } }; } } })), J = (j, status = 200) => ({ ok: status < 300, status, json: async () => j, text: async () => '' });
+test('Netflix: every page, shows and films told apart, half watched left out', async () => {
+  const script = 'x={"userInfo":{"data":{"name":"A","userGuid":"G\\x3D1"}}}', full = { bookmark: 95, duration: 100, date: W }, row = (series, season, ep) => ({ ...full, title: series + ': ' + season + ': "' + ep + '"', seriesTitle: series, episodeTitle: ep });
+  const pages = [[row('Titan Wall', 'Season 2', 's2e4'), { ...row('Titan Wall', 'Season 1', 's1e1'), bookmark: 20 }, { ...full, title: 'Blue Film' }], [row('Titan Wall', 'Season 1', 'Episode 3')], [row('Other Name', 'Season 1', 's3e13')]];
+  let flaky = true; const r = JSON.parse(await shortcut('www.netflix.com', async (u, o) => { assert.match(decodeURIComponent(o.body), /"guid":"G=1"/); if (flaky) { flaky = false; return J({}, 502); } const n = +/viewingActivity",(\d+),50/.exec(decodeURIComponent(u))[1]; return J({ jsonGraph: { aui: { viewingActivity: { value: { viewedItems: pages[n] || [] } } } } }); }, { script }));
+  assert.equal(r.from, 'Netflix'); assert.equal(r.more, false); assert.deepEqual(r.items.map(i => i.slice(0, 4)), [['Titan Wall', 2, 0, 's2e4'], ['Blue Film', 0, 0, ''], ['Titan Wall', 1, 3, 'Episode 3'], ['Other Name', 1, 0, 's3e13']]);
+  const { s, x } = await go(r); assert.deepEqual(s.items.tv1.seen, { '2x4': W, '1x3': W }); assert.ok(x.missed.includes('Other Name') && x.missed.includes('Blue Film'));
+  assert.match(await shortcut('www.netflix.com', async () => J({}), {}), /^Reelmark: .*Log in on netflix/);
+});
+test('Netflix: a show under another title is taken only when its episode names agree', async () => {
+  const api = n => { const f = fake(), one = f.search; return { ...f, search: async () => one('Titan Wall') }; }, j = name => ({ reelmark: 1, from: 'Netflix', items: [['Wall of Titans', 1, 0, name, W]] });
+  const names = { ...api(), get: async id => { const t = await fake().get(id); t.eps[0].name = 'The Long Night'; return t; } };
+  assert.deepEqual((await go(j('The Long Night'), names)).s.items.tv1.seen, { '1x1': W }); assert.deepEqual((await go(j('Another Morning'), names)).x.missed, ['Wall of Titans']);
+});
+test('Prime Video: seasons, episodes and films, page after page, half watched left out', async () => {
+  const w = (titles, nextToken) => J({ widgets: [{ widgetType: 'other' }, { widgetType: 'watch-history', content: { content: { titles: [{ date: 'x', titles }], nextToken } } }] }), t = (gti, text, children) => ({ gti, time: W, title: { text }, children });
+  const asked = [], r = JSON.parse(await shortcut('www.primevideo.com', async u => { asked.push(u); const q = decodeURIComponent(u); if (/enrich/.test(u)) return J({ enrichments: { e2: { progress: { percentage: 30 } }, m1: { progress: { percentage: 97 } } } }); return /nextToken/.test(u) ? (assert.match(q, /"nextToken":"a\+b="/), w([t('s2', 'Titan Wall', [t('e3', 'Episode 2: Episode 2')])])) : w([t('s1', 'Titan Wall - Season 3', [t('e1', 'Episode 13: &#34;Finale&#34;'), t('e2', 'Episode 1: Start')]), t('m1', 'Blue Film', [])], 'a+b='); }, { html: '<a href="/region/eu/detail/x">' }));
+  assert.ok(asked.every(u => u.startsWith('https://www.primevideo.com/region/eu/api/'))); assert.deepEqual(r.items.map(i => i.slice(0, 4)), [['Titan Wall', 3, 13, 'Finale'], ['Blue Film', 0, 0, ''], ['Titan Wall', 1, 2, 'Episode 2']]);
+  assert.deepEqual((await go(r)).s.items.tv1.seen, { '3x13': W, '1x2': W }); assert.match(await shortcut('www.primevideo.com', async () => J({}, 403)), /step 1, 403.*log in/); assert.match(await shortcut('example.com', async () => J({})), /Open crunchyroll\.com, netflix\.com/);
+});
