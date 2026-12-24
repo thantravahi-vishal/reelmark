@@ -3,7 +3,7 @@ const { chromium, devices } = require('playwright'), http = require('http'), fs 
 const T = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png' };
 const srv = http.createServer((q, r) => { const f = path.join('dist/app', q.url.split('?')[0] === '/' ? 'index.html' : q.url.split('?')[0]); try { r.setHeader('Content-Type', T[f.split('.').pop()] || 'text/plain'); r.end(fs.readFileSync(f)); } catch (e) { r.statusCode = 404; r.end(); } }).listen(8106);
 (async () => {
-  const b = await chromium.launch(), c = await b.newContext({ ...devices['iPhone 13'], serviceWorkers: 'block' }), p = await c.newPage(), errs = [], asked = []; p.on('pageerror', e => errs.push(e.message));
+  const b = await chromium.launch(), c = await b.newContext({ reducedMotion: 'reduce', ...devices['iPhone 13'], serviceWorkers: 'block' }), p = await c.newPage(), errs = [], asked = []; p.on('pageerror', e => errs.push(e.message));
   const ok = (n, x) => console.log(x ? 'ok   ' : 'FAIL ', n), P = (n, i) => ({ provider_name: n, provider_id: i, display_priority: i, logo_path: '/' + i + '.jpg' });
   await c.route(u => u.host !== 'localhost:8106', r => { const u = new URL(r.request().url()), a = u.pathname; if (u.host !== 'api.themoviedb.org') return r.abort(); asked.push(a); const o = (x, s = 200) => r.fulfill({ status: s, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(x) });
     if (a === '/3/movie/5/watch/providers') return o({ id: 5, results: { US: { flatrate: [P('Hulu', 9)] }, IN: { link: 'https://www.themoviedb.org/movie/5-x/watch?locale=IN', flatrate: [P('JioHotstar', 3), P('Netflix', 1), P('Netflix basic with Ads', 2)], rent: [P('Apple TV', 4)], buy: [P('Apple TV', 4)] } } });

@@ -3,7 +3,7 @@ const { chromium, devices } = require('playwright'), http = require('http'), fs 
 const T = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png' };
 const srv = http.createServer((q, r) => { const f = path.join('dist/preview', q.url.split('?')[0] === '/' ? 'index.html' : q.url.split('?')[0]); try { r.setHeader('Content-Type', T[f.split('.').pop()] || 'text/plain'); r.end(fs.readFileSync(f)); } catch (e) { r.statusCode = 404; r.end(); } }).listen(8105);
 (async () => {
-  const b = await chromium.launch(), c = await b.newContext({ ...devices['iPhone 13'] }), p = await c.newPage(), errs = []; p.on('pageerror', e => errs.push(e.message));
+  const b = await chromium.launch(), c = await b.newContext({ reducedMotion: 'reduce', ...devices['iPhone 13'] }), p = await c.newPage(), errs = []; p.on('pageerror', e => errs.push(e.message));
   const ok = (n, x) => console.log(x ? 'ok   ' : 'FAIL ', n), seen = () => p.evaluate(() => ({ ...currentSeen(S.items.tvT) })), toast = () => p.locator('#toast').innerText();
   await p.goto('http://localhost:8105/'); await p.waitForTimeout(700);
   await p.evaluate(() => { const D = 864e5, e = (s, n, d) => ({ s, n, name: '', at: new Date(Date.now() + d * D).toISOString(), rt: 40 });

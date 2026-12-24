@@ -3,7 +3,7 @@ const T = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'ima
 const serve = (d, port) => http.createServer((q, r) => { const f = path.join(d, q.url.split('?')[0] === '/' ? 'index.html' : q.url.split('?')[0]); try { r.setHeader('Content-Type', T[f.split('.').pop()]); r.end(fs.readFileSync(f)); } catch (e) { r.statusCode = 404; r.end(); } }).listen(port);
 (async () => {
   const s1 = serve('dist/preview', 8101), s2 = serve('dist/app', 8102), b = await chromium.launch(), out = '/tmp/shots'; fs.mkdirSync(out, { recursive: true });
-  const c = await b.newContext({ ...devices['iPhone 13'], defaultBrowserType: undefined, colorScheme: process.argv[2] || 'light' }), p = await c.newPage(), errs = [];
+  const c = await b.newContext({ reducedMotion: 'reduce', ...devices['iPhone 13'], defaultBrowserType: undefined, colorScheme: process.argv[2] || 'light' }), p = await c.newPage(), errs = [];
   p.on('pageerror', e => errs.push(e.message)); p.on('console', m => m.type() === 'error' && !/ERR_|Failed to load/.test(m.text()) && errs.push(m.text()));
   await p.goto('http://localhost:8101/'); await p.waitForTimeout(900);
   for (const v of ['home', 'calendar', 'discover', 'lists', 'mylists', 'you', 'review', 'history', 'friends', 'setup', 'about', 't-tv3', 't-mv4', 't-mv7', 'l-l2']) { await p.evaluate(x => { location.hash = x; }, v); await p.waitForTimeout(450); const w = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth); if (w > 0) errs.push(v + ' is ' + w + 'px too wide'); await p.screenshot({ path: `${out}/${v}.png`, fullPage: ['home', 't-tv3', 'you', 'review', 'discover'].includes(v) }); }
