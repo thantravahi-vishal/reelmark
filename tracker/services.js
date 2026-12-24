@@ -25,7 +25,8 @@ const Netflix = {
 const Crunchyroll = {
   async token() { // the same request the site makes for itself when you are logged in
     if (this.t && this.t.until > Date.now()) return this.t;
-    const r = await getJson('https://www.crunchyroll.com/auth/v1/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: 'Basic ' + btoa('cr_web:') }, body: 'grant_type=etp_rt_cookie' });
+    const id = (/"accountAuthClientId"\s*:\s*"([^"]+)"/.exec(await (await fetch('https://www.crunchyroll.com/', { credentials: 'include' })).text()) || [])[1]; if (!id) throw new Error('Crunchyroll changed its page');
+    const r = await getJson('https://www.crunchyroll.com/auth/v1/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: 'Basic ' + btoa(id + ':') }, body: 'grant_type=etp_rt_cookie' });
     return this.t = { a: r.access_token, id: r.account_id, until: Date.now() + (r.expires_in - 60) * 1000 };
   },
   async ask(path) { const t = await this.token(); return getJson('https://www.crunchyroll.com/content/v2/' + path.replace('{me}', t.id), { headers: { Authorization: 'Bearer ' + t.a } }); },

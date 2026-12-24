@@ -2,11 +2,20 @@
 (async () => {
   try {
     if (!/(^|\.)crunchyroll\.com$/.test(location.hostname)) throw new Error('Open crunchyroll.com in Safari first, then run this again.');
-    const ask = async (path, o) => { const r = await fetch('https://www.crunchyroll.com/' + path, { credentials: 'include', ...o }); if (!r.ok) throw new Error(r.status === 400 || r.status === 401 ? 'Log in on crunchyroll.com in Safari first, then run this again.' : 'Crunchyroll answered with error ' + r.status + '.'); return r.json(); };
-    const t = await ask('auth/v1/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: 'Basic ' + btoa('cr_web:') }, body: 'grant_type=etp_rt_cookie' });
-    const page = n => ask('content/v2/' + t.account_id + '/watch-history?page_size=100&page=' + n + '&locale=en-US', { headers: { Authorization: 'Bearer ' + t.access_token } });
+    const began = Date.now(), call = (path, o) => fetch('https://www.crunchyroll.com/' + path, { credentials: 'include', ...o });
+    const why = async r => { let c = ''; try { const j = await r.json(); c = j.code || j.error || ''; } catch (e) { } return r.status + (c ? ' ' + c : ''); };
+    // The page names the id its own sign-in uses. Logged-in visitors have a different one from guests.
+    const find = t => (/"accountAuthClientId"\s*:\s*"([^"]+)"/.exec(t) || [])[1];
+    const id = find([...document.scripts].map(s => s.textContent).join('\n')) || find(await (await call('')).text());
+    if (!id) throw new Error('Crunchyroll changed its page, so the sign-in was not found (step 1).');
+    const sign = extra => call('auth/v1/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: 'Basic ' + btoa(id + ':') }, body: 'grant_type=etp_rt_cookie' + extra });
+    let r = await sign('');
+    if (!r.ok) { const dev = (/(?:^|; )device_id=([^;]+)/.exec(document.cookie) || [])[1] || crypto.randomUUID(); r = await sign('&device_id=' + encodeURIComponent(dev) + '&device_type=' + encodeURIComponent('Safari on iPhone')); }
+    if (!r.ok) throw new Error('Crunchyroll did not accept the sign-in (step 2, ' + await why(r) + '). Check that you are logged in on crunchyroll.com in Safari.');
+    const t = await r.json();
+    const page = async n => { const r = await call('content/v2/' + t.account_id + '/watch-history?page_size=100&page=' + n + '&locale=en-US', { headers: { Authorization: 'Bearer ' + t.access_token } }); if (!r.ok) throw new Error('Crunchyroll did not hand over the history (step 3, ' + await why(r) + ').'); return r.json(); };
     // iPhones stop a script after a few seconds, so a very long history is read in parts. The next run carries on from there.
-    const began = Date.now(), KEY = 'reelmark-page', from = Math.max(1, +localStorage.getItem(KEY) || 1), first = await page(from), all = [...(first.data || [])], pages = Math.min(200, Math.ceil((first.total || 0) / 100)); let n = from + 1;
+    const KEY = 'reelmark-page', from = Math.max(1, +localStorage.getItem(KEY) || 1), first = await page(from), all = [...(first.data || [])], pages = Math.min(200, Math.ceil((first.total || 0) / 100)); let n = from + 1;
     while (n <= pages && Date.now() - began < 3000) { const some = await Promise.all(Array.from({ length: Math.min(8, pages - n + 1) }, (_, i) => page(n + i))); some.forEach(p => all.push(...(p.data || []))); n += some.length; }
     const more = n <= pages; more ? localStorage.setItem(KEY, n) : localStorage.removeItem(KEY);
     const items = [];
