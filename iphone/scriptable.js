@@ -4,7 +4,8 @@ const ACCOUNT = __ACCOUNT__;
    The first time it shows the login page. Your password goes only to that page; this script never sees it. */
 const PAGE = __SERVICES__;
 const SITES = { Crunchyroll: ['https://www.crunchyroll.com/', 'https://www.crunchyroll.com/login'], Netflix: ['https://www.netflix.com/settings/viewed', 'https://www.netflix.com/login'] };
-const asked = String(args.shortcutParameter || (args.plainTexts || [])[0] || '').trim().toLowerCase(), byItself = asked !== '', tapped = !!(args.queryParameters || {}).tap, name = asked === 'netflix' ? 'Netflix' : 'Crunchyroll', KEY = 'reelmark since ' + name, LAST = 'reelmark last', inApp = config.runsInApp || config.runsFromHomeScreen;
+const asked = [].concat(args.shortcutParameter || [], args.plainTexts || []).join(' ').trim().toLowerCase(), byItself = asked !== '', tapped = !!(args.queryParameters || {}).tap, LAST = 'reelmark last', inApp = config.runsInApp || config.runsFromHomeScreen;
+const names = Object.keys(SITES).filter(n => asked.includes(n.toLowerCase())), said = []; let name, KEY, bad = false; // both can be asked for in one run
 
 // iPhone gives a widget no way to show a login page, so the widget only shows how it went last time. Tapping it does the update in the app.
 function widget() {
@@ -30,6 +31,7 @@ async function send(items) {
   if (j.error) throw new Error(/no longer valid/.test(j.error) ? 'Copy the script from Reelmark again, because its login has ended.' : j.error); if (!j.items) throw new Error('Your Google script needs its newest version.'); return j.items;
 }
 async function run() {
+  KEY = 'reelmark since ' + name;
   const web = new WebView(), since = Keychain.contains(KEY) ? +Keychain.get(KEY) : Date.now() - 14 * 864e5; let r = await history(web, since);
   if (/answer 40/.test(r.error || '')) { // not logged in here yet
     if (!inApp) throw new Error('Log in to ' + name + ' first: open Scriptable and run Reelmark there. In a shortcut, turn on Open When Run (Run In App in older versions).');
@@ -43,11 +45,14 @@ async function run() {
     Keychain.set(KEY, String(some[some.length - 1].at)); // only what has arrived counts as done
   }
   const more = [n.waiting ? n.waiting + ' more will be added when you open Reelmark.' : '', n.none ? n.none + ' not found in your library.' : ''].filter(Boolean).join(' ');
-  remember(done.length ? done.length + ' marked from ' + name + ': ' + done[done.length - 1] : 'Up to date with ' + name);
+  said.push(done.length ? done.length + ' marked from ' + name + ': ' + done[done.length - 1] : 'Up to date with ' + name);
   if (done.length || more) await tell(done.length ? done.length + ' marked from ' + name : name + ' history read', [done.slice(-5).join(', '), more].filter(Boolean).join('. '));
   else if (byItself) console.log('Up to date.'); else await tell('Up to date', 'Nothing new on ' + name + '.');
 }
 if (config.runsInWidget) Script.setWidget(widget());
-else try { await run(); } catch (e) { const t = String(e.message || e); remember(t, true); await tell('Reelmark could not update', t); }
+else {
+  for (name of names.length ? names : ['Crunchyroll']) try { await run(); } catch (e) { const t = String(e.message || e); bad = true; said.push(t); await tell('Reelmark could not update', t); } // trouble with one does not stop the other
+  remember(said.join('. '), bad);
+}
 Script.complete();
 if ((byItself || tapped) && inApp) App.close(); // started from the widget, a shortcut or an automation, so go back to where you were
