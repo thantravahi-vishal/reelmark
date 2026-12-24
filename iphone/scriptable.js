@@ -7,8 +7,10 @@ const SITES = { Crunchyroll: ['https://www.crunchyroll.com/', 'https://www.crunc
 const asked = String(args.shortcutParameter || '').trim().toLowerCase(), byItself = asked !== '', name = asked === 'netflix' ? 'Netflix' : 'Crunchyroll', KEY = 'reelmark since ' + name;
 
 async function tell(title, body) { console.log(title + '. ' + body); const n = new Notification(); n.title = title; n.body = body; await n.schedule(); }
-async function history(web, since) {
-  await web.loadURL(SITES[name][0]);
+// A plain text page of the same site is enough to ask from. The full page runs the site's own scripts, and Scriptable lists their errors as if they were ours.
+async function history(web, since) { const r = await readFrom(web, SITES[name][0].match(/^https:\/\/[^\/]+/)[0] + '/robots.txt', since); return r.error ? readFrom(web, SITES[name][0], since) : r; }
+async function readFrom(web, page, since) {
+  await web.loadURL(page);
   return JSON.parse(await web.evaluateJavaScript('(() => {' + PAGE + '\n' + name + '.history(' + since + ').then(l => completion(JSON.stringify({ list: l })), e => completion(JSON.stringify({ error: String(e.message || e) }))); })(); 0', true));
 }
 async function send(items) {
