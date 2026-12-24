@@ -100,13 +100,17 @@ function pushTest() { var r = notify({ id: '', title: 'Notifications are on', bo
 /* ---------- the clock: runs every 5 minutes, and waits inside the run so a note goes out on the minute ---------- */
 var FIVE = 3e5;
 function tick() {
-  var now = Date.now(), next = +(props().getProperty('nextOut') || 0), sweepAt = +(props().getProperty('nextSweep') || 0);
-  if (next && next - now < FIVE) {
-    if (next > now && mayWait(next - now)) Utilities.sleep(next - now + 1000);
-    if (Date.now() >= next) tellNew();
-    return; // the slower check waits for a quieter run
+  var start = Date.now(), skip = [], at = function (k) { return +(props().getProperty(k) || 0); }, busy = false;
+  for (var n = 0; n < 12; n++) { // whoever is next first, until nothing more is due in these five minutes
+    var due = everyone().map(function (id) { return { id: id, t: as(id, function () { return at('nextOut'); }) }; }).filter(function (x) { return x.t && x.t - start < FIVE && skip.indexOf(x.id) < 0; }).sort(function (a, b) { return a.t - b.t; })[0];
+    if (!due) break; busy = true;
+    var ms = due.t - Date.now(); if (ms > 0) { if (!mayWait(ms)) break; Utilities.sleep(ms + 1000); }
+    try { as(due.id, tellNew); } catch (e) { console.warn('Problem for ' + (due.id || 'the owner') + ': ' + (e.message || e)); skip.push(due.id); }
+    if (as(due.id, function () { return at('nextOut'); }) <= due.t) skip.push(due.id);
   }
-  if (now >= sweepAt) backgroundCheck();
+  if (busy) return; // the slower check waits for a quieter run
+  var late = everyone().map(function (id) { return { id: id, t: as(id, function () { return at('nextSweep'); }) }; }).filter(function (x) { return x.t <= start; }).sort(function (a, b) { return a.t - b.t; })[0];
+  if (late) as(late.id, backgroundCheck);
 }
 // Google allows 90 minutes of background running a day; waiting may use at most 45 of them.
 function mayWait(ms) { var d = localDay(Date.now()), w = JSON.parse(props().getProperty('waited') || '{}'); if (w.d !== d) w = { d: d, ms: 0 }; if (w.ms + ms > 45 * 6e4) return false; w.ms += ms; props().setProperty('waited', JSON.stringify(w)); return true; }
@@ -129,23 +133,25 @@ function tellNew() {
 /* One email for the anime episodes that came out together. */
 function animeMail(list) {
   var site = props().getProperty('site') || '';
-  MailApp.sendEmail({ to: me(), name: 'Reelmark', subject: list.length === 1 ? list[0].title + ': ' + list[0].body : list.length + ' anime have new episodes: ' + list.map(function (n) { return n.title; }).join(', ').slice(0, 150),
+  email({ name: 'Reelmark', subject: list.length === 1 ? list[0].title + ': ' + list[0].body : list.length + ' anime have new episodes: ' + list.map(function (n) { return n.title; }).join(', ').slice(0, 150),
     body: list.map(function (n) { return n.title + '\n' + n.body; }).join('\n\n'),
     htmlBody: '<div style="font:16px/1.5 sans-serif;max-width:520px">' + list.map(function (n) {
       return '<table style="margin:0 0 16px"><tr>' + (/^https:/.test(n.img || '') ? '<td style="padding-right:14px;vertical-align:top"><img src="' + xml(n.img) + '" width="80" alt=""></td>' : '') + '<td style="vertical-align:top"><b style="font-size:18px">' + xml(n.title) + '</b><br>' + xml(n.body) + (n.network ? '<br><span style="color:#777">' + xml(n.network) + '</span>' : '') + (/^https:/.test(site) && n.id ? '<br><a href="' + xml(site + '#t-' + n.id) + '">Open in Reelmark</a>' : '') + '</td></tr></table>'; }).join('') + '<p style="color:#777;font-size:13px">You can turn these emails off in Reelmark, You, Setup, Preferences.</p></div>' });
 }
 /* Run this once from the editor after pasting a newer script: it restarts the timers on this code and sends a sample email. */
 function startEmails() {
+  who = '';
   startTimers();
   animeMail([{ id: '', title: 'Anime emails are on', body: 'You will get an email like this when an anime episode on your lists comes out.', img: '', network: '' }]);
   console.log('Done. The timers are running and a sample email is on its way to you.');
 }
 function backgroundCheck() {
+  var share = everyone().length; // Google's daily running time is shared, so more people means longer gaps
   props().setProperty('nextSweep', String(Date.now() + 6 * 36e5)); // set first, so a crash cannot make it run again and again
   var s = readLibrary(); if (!s) return;
-  var stop = Date.now() + 200e3, g = sweep(s, Date.now(), { tmdb: !!props().getProperty('tmdb'), country: props().getProperty('country') || 'US', more: function () { return Date.now() < stop; } }), r = g.next();
+  var stop = Date.now() + 200e3, g = sweep(s, Date.now(), { tmdb: !!tmdbKey(), country: props().getProperty('country') || 'US', more: function () { return Date.now() < stop; } }), r = g.next();
   while (!r.done) r = g.next(ask(r.value));
-  if (!r.value.done) props().setProperty('nextSweep', String(Date.now() + 36e5)); // a big library carries on in an hour
+  if (!r.value.done) props().setProperty('nextSweep', String(Date.now() + 36e5 * share)); // a big library carries on in an hour
   var added = locked(function () { var now = readLibrary(), a = applySweep(now, r.value, Date.now()); writeLibrary(now); setNext(now); return a.map(function (i) { return { id: i.id, title: titleOf(i, i.kind === 'anime' ? now.settings.titleLang : 'en'), from: titleOf(now.items[i.from], 'en') }; }); });
   if (added.length > 3) notify({ id: '', title: added.length + ' sequels added to Plan to watch', body: added.map(function (a) { return a.title; }).join(', ').slice(0, 300) });
   else added.forEach(function (a) { notify({ id: a.id, title: 'Added to Plan to watch', body: a.title + ', the sequel to ' + a.from }); });
@@ -156,7 +162,7 @@ function ask(q) {
   if (q.svc === 'TVmaze') url = 'https://api.tvmaze.com' + q.path;
   if (q.svc === 'Jikan') url = 'https://api.jikan.moe/v4' + q.path;
   if (q.svc === 'Wikidata') { url = 'https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q.q); o.headers.Accept = 'application/sparql-results+json'; }
-  if (q.svc === 'TMDB') { var k = props().getProperty('tmdb') || '', p = Object.assign({}, q.q); if (k.length > 40) o.headers.Authorization = 'Bearer ' + k; else p.api_key = k; url = 'https://api.themoviedb.org/3' + q.path + '?' + Object.keys(p).map(function (x) { return x + '=' + encodeURIComponent(p[x]); }).join('&'); }
+  if (q.svc === 'TMDB') { var k = tmdbKey(), p = Object.assign({}, q.q); if (k.length > 40) o.headers.Authorization = 'Bearer ' + k; else p.api_key = k; url = 'https://api.themoviedb.org/3' + q.path + '?' + Object.keys(p).map(function (x) { return x + '=' + encodeURIComponent(p[x]); }).join('&'); }
   for (var n = 0; n < 2; n++) {
     var wait = (lastAsk[q.svc] || 0) + gap - Date.now(); if (wait > 0) Utilities.sleep(wait); lastAsk[q.svc] = Date.now();
     try { var r = UrlFetchApp.fetch(url, o), c = r.getResponseCode(); if (c === 404) return null; if (c === 200) return JSON.parse(r.getContentText()); if (c !== 429 && c < 500) return undefined; } catch (e) { }

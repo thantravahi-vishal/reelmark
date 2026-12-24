@@ -45,16 +45,7 @@ test('what counts as newly out', () => {
 });
 
 /* the helper, run as Google would run it, with a clock that can be moved */
-function google() {
-  const P = {}, files = {}, sent = [], G = { mail: [], timers: 0, t: Date.now(), sleeps: 0, refuse: false }, sg = b => Array.from(b, x => x > 127 ? x - 256 : x), un = b => { assert.ok(Array.from(b).every(x => x >= -128 && x < 128), 'bytes must be signed'); return Buffer.from(Array.from(b, x => x & 255)); };
-  const F = id => ({ getId: () => id, getBlob: () => ({ getDataAsString: () => files[id] }), setContent: t => { files[id] = t; } }), fold = { getId: () => 'fold', createFile: () => { files.f = ''; return F('f'); } }, out = t => ({ t, setMimeType() { return this; }, setTitle() { return this; }, addMetaTag() { return this; } }), tb = { timeBased: () => tb, everyDays: () => tb, everyMinutes: n => { G.every = n; return tb; }, onMonthDay: () => tb, atHour: () => tb, create() { G.timers++; } };
-  class Clock extends Date { constructor(...a) { a.length ? super(...a) : super(G.t); } static now() { return G.t; } }
-  const g = { Date: Clock, console: { log() { }, warn: m => { G.warn = m; } }, PropertiesService: { getScriptProperties: () => ({ getProperty: k => P[k] ?? null, setProperty: (k, v) => { assert.equal(typeof v, 'string'); assert.ok(v.length < 9000, k + ' is too long'); P[k] = v; }, setProperties: o => Object.assign(P, o), deleteProperty: k => delete P[k] }) }, DriveApp: { createFolder: () => fold, getFolderById: () => fold, getFileById: F }, LockService: { getScriptLock: () => ({ waitLock() { assert.ok(!G.lock, 'lock taken twice'); G.lock = true; }, releaseLock() { G.lock = false; } }) }, ContentService: { createTextOutput: out, MimeType: {} }, HtmlService: { createHtmlOutput: out }, ScriptApp: { getProjectTriggers: () => [], newTrigger: () => tb, getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/A/exec' }) }, MailApp: { sendEmail: m => { if (G.noMail) throw new Error('quota'); G.mail.push({ ...m, t: G.t }); } }, Session: { getEffectiveUser: () => ({ getEmail: () => 'me' }), getScriptTimeZone: () => 'UTC' },
-    Utilities: { DigestAlgorithm: { SHA_256: 1 }, getUuid: () => crypto.randomUUID(), sleep: ms => { G.t += ms; G.sleeps += ms; }, newBlob: t => ({ getBytes: () => sg(Buffer.from(t)) }), base64EncodeWebSafe: b => un(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'), base64DecodeWebSafe: s => { assert.equal(s.length % 4, 0); return sg(Buffer.from(s, 'base64url')); }, computeHmacSha256Signature: (v, k) => sg(crypto.createHmac('sha256', un(k)).update(un(v)).digest()), computeDigest: (a, v) => sg(crypto.createHash('sha256').update(un(v)).digest()) },
-    UrlFetchApp: { fetch: (u, o) => { if (/push/.test(u)) { sent.push({ u, o, t: G.t }); const c = G.gone ? 410 : G.refuse && o.payload ? 400 : 201; return { getResponseCode: () => c, getContentText: () => '' }; } const x = new URL(u), q = { svc: /tvmaze/.test(u) ? 'TVmaze' : /jikan/.test(u) ? 'Jikan' : /wikidata/.test(u) ? 'Wikidata' : 'TMDB', path: (x.pathname + x.search).replace(/^\/(3|v4)(?=\/)/, '').replace(/\?(api_key|append).*/, ''), q: Object.fromEntries(x.searchParams) }; if (q.svc === 'TMDB') assert.equal(x.searchParams.get('api_key'), 'tmdbkey'); const r = G.world.reply(q); return { getResponseCode: () => r === null ? 404 : r === undefined ? 400 : 200, getContentText: () => JSON.stringify(r) }; } } };
-  vm.createContext(g); vm.runInContext(fs.readFileSync(__dirname + '/../dist/google-helper.txt', 'utf8'), g); const k = g.doGet({ parameter: {} }).t.match(/k=([\w-]+)/)[1];
-  return { g, G, P, files, sent, post: (d, o) => JSON.parse(g.doPost({ parameter: {}, postData: { contents: JSON.stringify({ k, do: d, ...o }) } }).t) };
-}
+const google = require('./google.js');
 async function phone() { const kp = await wc.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']), pub = Buffer.from(await wc.exportKey('raw', kp.publicKey)), auth = crypto.randomBytes(16);
   return { sub: { endpoint: 'https://web.push.apple.com/abc', keys: { p256dh: pub.toString('base64url'), auth: auth.toString('base64url') } }, async open(bytes) { // RFC 8291, written separately with the platform's own crypto
     const b = Buffer.from(bytes.map(x => x & 255)), salt = b.subarray(0, 16), n = b[20], as = b.subarray(21, 21 + n), peer = await wc.importKey('raw', as, { name: 'ECDH', namedCurve: 'P-256' }, true, []), sec = Buffer.from(await wc.deriveBits({ name: 'ECDH', public: peer }, kp.privateKey, 256)); assert.equal(b.readUInt32BE(16), 4096);
@@ -93,3 +84,41 @@ test('sequels are found and announced with the app closed', async () => {
 });
 
 test('the helper avoids syntax that Google cannot save', () => { const s = fs.readFileSync(__dirname + '/../dist/google-helper.txt', 'utf8'); assert.doesNotMatch(s, /\b(0x[0-9a-f]+|\d+)n\b/i); });
+
+/* ---------- accounts ---------- */
+const PW = c => c.repeat(43), as = (x, k) => (d, o) => JSON.parse(x.g.doPost({ parameter: {}, postData: { contents: JSON.stringify({ k, do: d, ...o }) } }).t);
+const two = () => { const x = google(), any = as(x); x.post('account', { name: 'Owner', pass: PW('a') }); const code = x.post('invite').code, r = any('join', { code, name: 'sam', pass: PW('b'), email: 'sam@example.com' }); return { x, any, code, r, sam: as(x, r.token) }; };
+test('an old one-person helper keeps its link and library after the update', () => {
+  const x = google(); x.post('push', { rev: 0, state: lib([tv(1, 'Mine', []), 'watching']) }); assert.deepEqual(Object.keys(x.P).filter(k => /:/.test(k)), []); const r = x.post('pull'); assert.ok(r.state.items.tv1); assert.deepEqual(x.post('push', r).me, { name: '', owner: true, email: '' });
+  x.post('account', { name: 'Owner', pass: PW('a') }); const l = as(x)('login', { name: ' OWNER ', pass: PW('a') }); assert.ok(as(x, l.token)('pull').state.items.tv1); assert.ok(!JSON.stringify(x.P).includes(PW('a')));
+});
+test('people cannot see or change each other\'s library', async () => {
+  const { x, any, code, r, sam } = two(); assert.deepEqual(r.me, { name: 'sam', owner: false, email: 'sam@example.com' }); assert.match(any('join', { code, name: 'eve', pass: PW('c') }).error, /already used/);
+  x.post('push', { rev: 0, state: lib([tv(1, 'Mine', []), 'watching']), cfg: { tmdb: 'tmdbkey' } }); assert.equal(sam('pull').state, null); sam('push', { rev: 0, state: lib([tv(2, 'Theirs', []), 'watching']) });
+  assert.deepEqual(Object.keys(x.post('pull').state.items), ['tv1']); assert.deepEqual(Object.keys(sam('pull').state.items), ['tv2']); assert.equal(any('login', { name: 'sam', pass: PW('b') }).cfg.tmdb, 'tmdbkey');
+  for (const c of ['invite', 'listPeople', 'removePerson']) assert.match(sam(c, { id: '' }).error, /Only the owner/); for (const k of [undefined, '', 'x', null, r.token.slice(1)]) assert.match(as(x, k)('pull').error, /no longer valid/);
+  assert.match(x.g.doGet({ parameter: { k: r.token, f: 'json' } }).t, /Theirs/); assert.doesNotMatch(x.g.doGet({ parameter: { k: r.token, f: 'json' } }).t, /Mine/); assert.match(sam('account', { name: 'owner', pass: PW('b') }).error, /taken/);
+  const ph = await phone(); sam('pushSave', { sub: ph.sub }); assert.match(x.post('pushTest').error, /not delivered/); assert.ok(sam('pushTest').ok);
+  x.post('removePerson', { id: x.post('listPeople').people[0].id }); assert.match(sam('pull').error, /no longer valid/); assert.match(any('login', { name: 'sam', pass: PW('b') }).error, /do not match/); assert.ok(Object.values(x.files).some(f => /Theirs/.test(f))); assert.ok(!Object.keys(x.P).some(k => /^p.*:/.test(k))); assert.ok(x.post('pull').state.items.tv1);
+});
+test('wrong passwords lock that name for 15 minutes, and nothing tells whether a name exists', () => {
+  const { x, any } = two(), a = any('login', { name: 'nobody', pass: PW('z') }).error; for (let i = 0; i < 5; i++) assert.equal(any('login', { name: 'sam', pass: PW('z') }).error, a);
+  assert.equal(any('login', { name: 'sam', pass: PW('b') }).error, a); assert.ok(any('login', { name: 'owner', pass: PW('a') }).token); assert.equal(any('login', { name: 'sam' }).error, a); x.G.t += 9e5 + 1; assert.ok(any('login', { name: 'sam', pass: PW('b') }).token);
+});
+test('a new password by invite logs out old devices; logging out others keeps this one', () => {
+  const { x, any, sam } = two(), id = x.post('listPeople').people[0].id, code = x.post('invite', { id }).code, r = any('join', { code, name: 'sam', pass: PW('n') }); assert.match(sam('pull').error, /no longer valid/); assert.equal(r.me.email, 'sam@example.com'); assert.equal(x.post('listPeople').people.length, 1);
+  const s2 = as(x, r.token), t = s2('logoutOthers').token; assert.match(s2('pull').error, /no longer valid/); assert.ok(!as(x, t)('pull').error); const old = x.post('invite').code; x.G.t += 8 * D; assert.match(any('join', { code: old, name: 'late', pass: PW('l') }).error, /too old/);
+});
+test('the owner\'s link is given out once, and again only right after resetLink', () => {
+  const x = google(), open = () => x.g.doGet({ parameter: {} }).t; assert.match(open(), /already connected/); delete x.P.token; assert.match(open(), /already connected/); x.g.resetLink(); x.G.t += 16 * 6e4; assert.match(open(), /already connected/); x.g.resetLink(); assert.match(open(), /k=\w{64}/); assert.match(open(), /already connected/);
+});
+test('each person is told and emailed about their own titles, on the minute', async () => {
+  const { x, sam } = two(), T = x.G.t, a = await phone(), b = await phone(); b.sub.endpoint += 'b'; x.G.world = world({}); const an = (i, n, m) => ({ ...tv(i, n, [T + m * 6e4]), kind: 'anime' });
+  x.post('push', { rev: 0, state: lib([an(1, 'Mine', 3), 'watching']) }); sam('push', { rev: 0, state: lib([an(2, 'Theirs', 2), 'watching'], [an(3, 'Later', 4), 'watching']) }); x.post('pushSave', { sub: a.sub }); sam('pushSave', { sub: b.sub });
+  x.g.tick(); assert.deepEqual(x.sent.map(s => [s.u.slice(-1), Math.round((s.t - T) / 6e4)]), [['b', 2], ['c', 3], ['b', 4]]); assert.deepEqual(x.G.mail.map(m => [m.to, m.subject.split(':')[0]]), [['sam@example.com', 'Theirs'], ['me', 'Mine'], ['sam@example.com', 'Later']]);
+  sam('setEmail', { email: '' }); x.G.mail.length = 0; const y = sam('pull'); y.state.items.tv3.eps.push({ s: 1, n: 2, name: '', at: iso(x.G.t + 6e4) }); sam('push', y); x.g.tick(); assert.equal(x.sent.length, 4); assert.equal(x.G.mail.length, 0); assert.match(sam('setEmail', { email: 'a@b.c,d@e.f' }).error, /does not look right/);
+});
+test('one broken library does not stop the others', async () => {
+  const { x, sam } = two(), T = x.G.t, a = await phone(); x.G.world = world({}); x.post('push', { rev: 0, state: lib([tv(1, 'Mine', [T + 2 * 6e4]), 'watching']) }); sam('push', { rev: 0, state: lib([tv(2, 'Theirs', [T + 6e4]), 'watching']) }); x.post('pushSave', { sub: a.sub });
+  x.files[Object.keys(x.files).find(k => k !== 'f')] = '{broken'; x.g.tick(); assert.equal(x.sent.length, 1); assert.match(x.G.warn, /^Problem for p/); assert.ok(!x.G.lock);
+});
