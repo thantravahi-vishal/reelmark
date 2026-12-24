@@ -88,7 +88,7 @@ async function logout() {
   await forget();
 }
 /* Clears this device. */
-async function forget() { clearTimeout(syncT); S = newState(); local = { country: local.country }; saveLocal(); await linkWorker(); await flush(); location.hash = '#home'; location.reload(); }
+async function forget() { clearTimeout(syncT); Object.keys(localStorage).filter(k => k.startsWith('reelmark-picks-')).forEach(k => localStorage.removeItem(k)); S = newState(); local = { country: local.country }; saveLocal(); await linkWorker(); await flush(); location.hash = '#home'; location.reload(); }
 
 Object.assign(DO, {
   mode(d) { gate.mode = d.v; render(); }, solo() { local.solo = true; saveLocal(); location.hash = '#home'; render(); }, choice(d) { if (chosen) chosen(!!d.v); },

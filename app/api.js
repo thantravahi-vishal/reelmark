@@ -40,7 +40,7 @@ const RealApi = (() => {
     const at = base => getJSON('TMDB', 30, 1000, base + p + '?' + u, bearer ? { headers: { Authorization: 'Bearer ' + k } } : undefined);
     return at(tdHost).catch(e => { if (!e.offline) throw e; const other = tdHost === TD ? TD2 : TD; return at(other).then(v => { tdHost = other; return v; }); }); // some Indian networks block TMDB's main address, so its second one is tried
   }
-  const fromTdTv = t => ({ id: 'x' + t.id, kind: (t.origin_country || []).includes('JP') && (t.genre_ids || []).includes(16) ? 'anime' : 'tv', title: t.name, year: t.first_air_date ? +t.first_air_date.slice(0, 4) : 0,
+  const fromTdTv = t => ({ id: 'x' + t.id, kind: (t.origin_country || []).includes('JP') && (t.genre_ids || []).includes(16) ? 'anime' : 'tv', title: t.name, premiered: t.first_air_date || '', year: t.first_air_date ? +t.first_air_date.slice(0, 4) : 0,
     genres: (t.genre_ids || []).map(g => GENRES[g]).filter(Boolean), img: t.poster_path ? TMDB_IMG + t.poster_path : '', summary: t.overview || '', siteRating: Math.round((t.vote_average || 0) * 10) / 10, ids: { tmdb: t.id } });
   const lookup = async (k, v) => { const s = await tm('/lookup/shows?' + k + '=' + encodeURIComponent(v)); return s && fromShow(s); };
 
@@ -106,7 +106,7 @@ const RealApi = (() => {
     return { known: true, season: part.length ? season : 0, list: part.length ? part : show, other: part.length ? show.filter(s => !part.some(p => p.name === s.name)).map(s => s.name) : [], link: /^https:\/\/www\.themoviedb\.org\//.test(link) ? link : 'https://www.themoviedb.org' + base + '/watch?locale=' + country };
   }
   async function recs(seeds) {
-    const all = await Promise.allSettled(seeds.slice(0, 10).map(async it => {
+    const all = await Promise.allSettled(seeds.map(async it => {
       const id = await tmdbId(it); if (!id) return [];
       const r = await td((isMovie(it) ? '/movie/' : '/tv/') + id + '/recommendations');
       return ((r && r.results) || []).map(x => Object.assign(isMovie(it) ? fromMovie(x) : fromTdTv(x), { because: it.title }));
@@ -130,6 +130,19 @@ const RealApi = (() => {
     [...(a || []), ...(b || [])].forEach(e => { const s = e.show || (e._embedded && e._embedded.show); if (s && !seen[s.id] && !['News', 'Talk Show', 'Sports'].includes(s.type)) seen[s.id] = Object.assign(fromShow(s), { airs: e.airstamp, ep: e.number ? epLabel({ s: e.season, n: e.number }) : '' }); });
     return Object.values(seen).sort((x, y) => y.pop - x.pop).slice(0, 20);
   }
+  // Films from the last four months that a subscription in your country has now.
+  const ott = async c => (await td('/discover/movie', { watch_region: c, with_watch_monetization_types: 'flatrate', sort_by: 'popularity.desc', 'primary_release_date.gte': localDay(Date.now() - 120 * 864e5), 'primary_release_date.lte': localDay(Date.now()) })).results.map(fromMovie);
+  // One anime season from MyAnimeList, new seasons of older shows included, most followed first.
+  async function season(year, name, page) {
+    const r = await jk('/seasons/' + year + '/' + name + '?sfw=true&page=' + (page || 1)); if (!r) return { list: [], more: false };
+    return { more: !!(r.pagination && r.pagination.has_next_page), list: r.data.filter(a => !['Music', 'PV', 'CM'].includes(a.type)).sort((a, b) => (b.members || 0) - (a.members || 0)).map(a => ({ id: 'ma' + a.mal_id, mal: a.mal_id, kind: a.type === 'Movie' ? 'movie' : 'anime', title: a.title_english || a.title, titles: { en: a.title_english || a.title, romaji: a.title, ja: a.title_japanese || '' }, year: a.year || year, premiered: (a.aired && a.aired.from || '').slice(0, 10), waiting: a.status === 'Not yet aired', siteRating: a.score || 0, ids: {}, genres: [], img: a.images && a.images.jpg ? a.images.jpg.large_image_url || a.images.jpg.image_url : '' })) };
+  }
+  const trending = async () => (await td('/trending/all/week')).results.filter(x => x.media_type === 'movie' || x.media_type === 'tv').map(x => x.media_type === 'movie' ? fromMovie(x) : fromTdTv(x));
+  // Films and new series that came out in the last month, or come in the next two.
+  async function newNext(soon) {
+    const d = n => localDay(Date.now() + n * 864e5), from = soon ? d(1) : d(-30), to = soon ? d(60) : d(0), all = await Promise.all(['anime', 'movie', 'tv'].map(kind => browse({ kind, sort: 'popular', from, to }).then(l => l.filter(x => x.kind === kind && x.img).slice(0, 8))));
+    return [].concat(...all);
+  }
   const theatres = async () => (await td('/movie/now_playing', { region: local.country || 'US' })).results.map(fromMovie);
   // Answers one question from the background check in sweep.js: null means not found, undefined means it failed.
   async function ask(q) {
@@ -142,7 +155,7 @@ const RealApi = (() => {
   // Which season of which show each anime entry is. Read only while importing from Simkl; about 3.5 MB.
   const animeMap = async () => { const r = await fetch('https://raw.githubusercontent.com/Anime-Lists/anime-lists/master/anime-list-master.xml'); if (!r.ok) throw new Error('The anime season list did not answer.'); return r.text(); };
   const checkKey = async () => { await td('/configuration'); return true; };
-  return { get, search, fromUrl, animeTitles, recs, browse, today, theatres, ask, watch, animeMap, checkKey, hasMovies: () => !!key(), genres: [...new Set(Object.values(GENRES))].sort() };
+  return { get, search, fromUrl, animeTitles, recs, browse, today, theatres, ott, trending, newNext, season, ask, watch, animeMap, checkKey, hasMovies: () => !!key(), genres: [...new Set(Object.values(GENRES))].sort() };
 })();
 
 if (typeof module !== 'undefined') module.exports = { RealApi };

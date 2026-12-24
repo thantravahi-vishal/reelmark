@@ -72,29 +72,65 @@ function viewHome() {
   const all = Object.values(S.items).filter(i => i.list), t = now();
   if (!all.length) return h`<div class="empty"><h3>Your library is empty</h3><p>Search for something you are watching, or bring your history from another tracker.</p><div class="row" style="justify-content:center"><a class="btn" href="#discover">Find a title</a><a class="btn soft" href="#setup">Import history</a></div></div>
     ${!Api.hasMovies() ? keyCard() : ''}`;
-  const next = schedule(S, t, t + 120 * DAY, ['watching', 'plan', 'done'])[0];
   const up = all.filter(i => !isMovie(i) && (i.list === 'watching' || activeRewatch(i))).map(i => ({ i, e: nextEp(i, t) })).filter(x => x.e).sort((a, b) => lastSeen(b.i) - lastSeen(a.i));
   const queue = animeFirst([...up, ...all.filter(i => isMovie(i) && activeRewatch(i)).map(i => ({ i }))].sort((a, b) => leftOf(a.i) - leftOf(b.i)), x => x.i); // anime first, then whatever is closest to finished
-  const soon = schedule(S, t, t + 14 * DAY).slice(next ? 1 : 0, 9), recent = events(S).filter(e => e.ts).slice(0, 10);
-  return h`${oldHelper() ? h`<div class="panel"><p>Your Google script needs an update before iPhone history can arrive.</p><a class="btn soft" href="#setup">Show me how</a></div>` : ''}${next ? hero(next) : ''}${freshRow()}
-  ${recent.length ? h`<div class="head"><h2>Recently watched</h2><a href="#history">Full history</a></div><div class="shelf">${recent.map(e => card(e.it, fmtDay(e.ts), e.ep ? epLabel(e.ep) : ''))}</div>` : ''}
-  <h2>Up next</h2>${queue.length ? h`<div class="queue">${queue.slice(0, ui.moreUp ? 200 : 6).map(x => ticket(x.i, x.e))}</div>` : h`<p class="dim">You are caught up on everything you are watching.</p>`}
-  ${queue.length > 6 && !ui.moreUp ? h`<button class="btn soft" style="margin-top:12px" data-do="set" data-k="moreUp" data-v="1">Show all ${queue.length}</button>` : ''}
-  ${soon.length ? h`<h2>Coming up for you</h2><div class="shelf">${soon.map(x => card(x.it, fmtDay(x.t) + (x.allDay ? '' : ', ' + fmtTime(x.t)), x.ep ? epLabel(x.ep) : 'Release'))}</div>` : ''}
-  <h2>In theatres</h2><div id="theatres" class="shelf"><p class="dim">Loading…</p></div>
-  <h2>New on TV today</h2><div id="today" class="shelf"><p class="dim">Loading…</p></div>`;
+  const seen1 = new Set(), soon = schedule(S, t, t + 60 * DAY, ['watching', 'plan', 'done']).filter(x => !seen1.has(x.it.id) && seen1.add(x.it.id)).slice(0, 20), recent = events(S).filter(e => e.ts).slice(0, 10);
+  return h`${oldHelper() ? h`<div class="panel"><p>Your Google script needs an update before iPhone history can arrive.</p><a class="btn soft" href="#setup">Show me how</a></div>` : ''}
+  <div class="head first"><h2>Watch next</h2>${seeList(queue.length ? queue[0].i.kind : 'anime', 'watching')}</div>${queue.length ? h`<div class="shelf" id="s-next">${queue.slice(0, 30).map(x => ticket(x.i, x.e))}</div>` : h`<p class="dim">You are caught up on everything you are watching.</p>`}
+  ${freshRow()}
+  ${recent.length ? row('Recently watched', 's-recent', recent.map(e => tile(e.it, monthDay(e.ts) + (e.ep ? ', ' + epLabel(e.ep) : ''), { label: '' })), h`<a class="see" href="#history">See all</a>`) : ''}
+  ${soon.length ? row('Airing next', 's-soon', soon.map(x => tile(x.it, monthDay(x.t) + (x.allDay ? '' : ', ' + fmtTime(x.t)), { label: x.ep ? epLabel(x.ep) : 'Release' })), h`<a class="see" href="#calendar">See all</a>`) : ''}
+  ${PLAN.map(([k, name]) => { const l = sortItems(all.filter(i => i.kind === k && i.list === 'plan'), 'added', S.settings.titleLang, t); return l.length ? row('Plan to watch · ' + name, 's-plan-' + k, l.slice(0, 20).map(i => tile(i)), seeList(k, 'plan')) : ''; })}
+  ${PICKS.map(([k, name]) => row(name + ' for you', 'pick-' + k, pickCards(k)))}`;
 }
+/* ---------- suggestions, one row for each kind, from what you completed, plan and are watching ---------- */
+const PLAN = [['anime', 'Anime'], ['movie', 'Movies'], ['tv', 'TV']], PICKS = [['anime', 'Anime'], ['movie', 'Movies'], ['tv', 'Series']], picks = {};
+const today = () => Math.floor(now() / DAY), pickKey = k => 'reelmark-picks-' + k;
+function pickCards(k) {
+  const p = picks[k]; if (!p) return h`<p class="dim">Loading…</p>`; if (p.error) return p.error.needKey ? h`<p class="dim">Suggestions need your free TMDB key. <a href="#setup">Add it in Setup</a>.</p>` : h`<p class="dim">${p.error.message}</p>`;
+  const all = rankRecs(S, p.v).filter(x => x.kind === k), good = all.filter(x => x.img || DEMO).filter(x => x.siteRating >= 6.5), l = (good.length > 5 ? good : all).slice(0, 20); l.forEach(keep);
+  return l.length ? l.map(recCard) : h`<p class="dim">Nothing to suggest right now.</p>`;
+}
+let picking = false;
+async function loadPicks() {
+  if (picking) return; picking = true; try { await fetchPicks(); } finally { picking = false; }
+}
+async function fetchPicks() {
+  for (const [k] of PICKS) {
+    if (!picks[k] && !DEMO) try { const x = JSON.parse(localStorage.getItem(pickKey(k))); if (x && x.v) picks[k] = x; } catch (e) { }
+    const p = picks[k], seeds = seedsOf(S, k, today()); if (p && !p.error) drawPicks(k); if (p && !p.error && p.day === today() && p.n >= seeds.length) continue; // once a day, or sooner when your lists have grown
+    try {
+      let v = seeds.length ? await Api.recs(seeds) : []; if (rankRecs(S, v).filter(x => x.kind === k).length < 8) v = v.concat(await Api.browse({ kind: k, sort: 'rating' }));
+      v = v.filter(x => x.kind === k).map(x => ({ ...x, summary: '' })); picks[k] = { day: today(), n: seeds.length, v }; if (!DEMO) try { localStorage.setItem(pickKey(k), JSON.stringify(picks[k])); } catch (e) { }
+    } catch (e) { if (!p || !p.v) picks[k] = { error: e }; }
+    drawPicks(k);
+  }
+}
+function drawPicks(k) { const el = $('#pick-' + k); if (el) { const x = el.scrollLeft; el.innerHTML = put(pickCards(k)); el.scrollLeft = x; } }
 const lastSeen = i => Math.max(i.added || 0, ...Object.values(currentSeen(i)));
 const keyCard = () => h`<div class="panel" style="margin-top:14px"><h3>Turn on movies and recommendations</h3><p>TV and anime work right away. Movies, charts and recommendations need a free TMDB key, which takes about two minutes to get.</p><a class="btn" href="#setup">Add the key</a></div>`;
-function hero(x) {
-  return h`<a class="hero" href="#t-${x.it.id}">${glow(x.it)}<div><span><b>${x.ep ? 'Next episode' : 'Next release'}</b><h2>${T(x.it)}</h2>${x.ep ? epLabel(x.ep) + (x.ep.name ? ', ' + x.ep.name : '') : ''}<br>${fmtDay(x.t)}${x.allDay ? '' : ', ' + fmtTime(x.t)}${x.it.network ? ', ' + x.it.network : ''}</span><span class="clock" data-t="${x.t}">${clock(x.t)}</span></div>${poster(x.it)}</a>`;
-}
 function clock(t) { let s = Math.max(0, Math.floor((t - now()) / 1000)); const p = [[Math.floor(s / 86400), 'days'], [Math.floor(s % 86400 / 3600), 'hours'], [Math.floor(s % 3600 / 60), 'min']]; if (!p[0][0]) { p.shift(); p.push([s % 60, 'sec']); } return h`${p.map(x => h`<span><b>${pad(x[0])}</b>${x[1]}</span>`)}`; }
 setInterval(() => document.querySelectorAll('[data-t]').forEach(e => { e.innerHTML = clock(+e.dataset.t); }), 1000);
+/* A poster for the sideways rows: year and public rating on it, how far you are, and a short label when there is something to know. */
+const monthDay = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+function label(it, e) {
+  const today = localDay(now()), day = it.premiered || ''; if (isMovie(it)) return day > today ? 'Coming soon' : day > localDay(now() - 30 * DAY) ? 'New release' : '';
+  if (!eps(it).length) return day > today ? 'Coming soon' : ''; const p = progress(it, now()), left = p.aired - p.seen, more = upcomingEp(it, now()); e = e || nextEp(it, now());
+  if (!p.aired || (!left && more && it.list === 'plan')) return 'Coming soon'; if (!left) return ''; if (e && epTime(e) > now() - 7 * DAY) return 'New episode';
+  return !more && left > 1 && it.eps.some(x => epTime(x) > now() - 120 * DAY && epTime(x) <= now()) ? 'Binge ready' : '';
+}
+function years(it) { if (isMovie(it) || !eps(it).length) return it.year || ''; const last = Math.max(...it.eps.map(e => epTime(e)).filter(t => t && t < 9e15)), y = new Date(last).getFullYear(); return !it.year ? '' : !it.ended ? it.year + ' - Now' : y > it.year ? it.year + ' - ' + y : it.year; }
+function face(it, o = {}) {
+  const p = !isMovie(it) && it.list && eps(it).length ? progress(it, now()) : null, tag = o.label != null ? o.label : label(it);
+  return h`<span class="pw">${poster(it)}${tag ? h`<span class="tag">${tag}</span>` : ''}${o.count ? h`<span class="count">${o.count}</span>` : ''}<span class="ov"><span>${it.year || ''}${it.siteRating ? h` <i class="star">★</i> ${it.siteRating.toFixed(1)}` : ''}</span>${p && p.aired ? h`<span class="bar"><span class="meter"><i style="width:${p.seen / p.aired * 100}%"></i></span>${p.seen}/${p.aired}</span>` : ''}</span></span>`;
+}
+const tile = (it, note, o) => h`<a class="pc" href="#t-${it.id}">${face(it, o)}<b>${T(it)}</b><small>${note == null ? years(it) : note}</small></a>`;
+const row = (title, id, cards, see) => h`<div class="head"><h2>${title}</h2>${see || ''}</div><div class="shelf" id="${id}">${cards}</div>`;
+const seeList = (kind, status) => h`<button class="see" data-do="golist" data-kind="${kind}" data-v="${status}">See all</button>`;
 function ticket(it, e) {
-  const p = progress(it, now()), left = p.aired - p.seen;
-  return h`<div class="ticket"><a href="#t-${it.id}" tabindex="-1" aria-hidden="true" style="display:block">${poster(it)}</a><a class="t" href="#t-${it.id}"><b>${T(it)}</b>${e ? h`${epLabel(e)}${e.name ? ' · ' + e.name : ''}` : 'Movie'}<br><small>${activeRewatch(it) ? 'Rewatching' + (e ? ', ' : '') : ''}${e ? left === 1 ? '1 left' : left + ' left' : ''}${e && epTime(e) > now() - 14 * DAY ? h` · <b class="new">New, aired ${fmtDay(epTime(e))}</b>` : ''}</small>${e ? h`<div class="meter"><i style="width:${p.aired ? p.seen / p.aired * 100 : 0}%"></i></div>` : ''}</a>
-  <button class="stub" data-do="tear" data-id="${it.id}" data-ep="${e ? epKey(e) : 'm'}" aria-label="Mark ${T(it)} ${e ? epLabel(e) : ''} as watched">${icon('check')}</button></div>`;
+  const p = progress(it, now());
+  return h`<div class="ticket"><a class="t pc" href="#t-${it.id}">${face(it, { label: label(it, e), count: e ? p.aired - p.seen : 0 })}<b>${T(it)}</b></a>
+  <div class="mark"><small>${e ? epLabel(e) : 'Movie'}${activeRewatch(it) ? ', again' : ''}</small><button class="stub" data-do="tear" data-id="${it.id}" data-ep="${e ? epKey(e) : 'm'}" aria-label="Mark ${T(it)} ${e ? epLabel(e) : ''} as watched">${icon('check')}</button></div></div>`;
 }
 async function fill(sel, job, draw) { try { const r = await job(), el = $(sel); if (el) el.innerHTML = r.length ? h`${r.map(draw)}`.s : '<p class="dim">Nothing to show right now.</p>'; } catch (e) { const el = $(sel); if (el) el.innerHTML = e.needKey ? '<p class="dim">Movies need your free TMDB key. <a href="#setup">Add it in Setup</a>.</p>' : h`<p class="dim">${e.message}</p>`.s; } }
 
@@ -119,19 +155,41 @@ function viewDiscover() {
   const c = ui.charts, y = new Date().getFullYear();
   return h`<form class="searchbar" data-form="search"><input id="q" type="search" enterkeyhint="search" placeholder="Title, or a link you copied" value="${ui.find}" aria-label="Search" autocomplete="off"><button type="button" class="btn soft" data-do="paste" aria-label="Paste and search">${icon('paste')}</button></form>
   <div id="results">${ui.find ? h`<p class="dim">Searching…</p>` : h`
-  <h2 style="margin-top:14px">Picked for you</h2><div id="recs" class="shelf"><p class="dim">Loading…</p></div>
-  <h2>Best and new</h2>${chips('charts.kind', Object.entries(KINDS), c.kind)}${chips('charts.span', [['week', 'This week'], ['month', 'This month'], ['year', 'This year'], ['all', 'All time']], c.span)}
+  ${seasonRow()}
+  <div class="head"><h2>New & next</h2><button class="see" data-do="gocharts" data-sort="new">See all</button></div><div class="seg">${[['', 'Released'], ['1', 'Coming soon']].map(([v, l]) => h`<button data-do="soon" data-v="${v}" aria-pressed="${String(v === (ui.soon || ''))}">${l}</button>`)}</div><div id="newnext" class="shelf"><p class="dim">Loading…</p></div>
+  ${row('Trending · this week', 'trending', h`<p class="dim">Loading…</p>`, h`<button class="see" data-do="gocharts" data-sort="popular">See all</button>`)}
+  ${row('In theatres', 'theatres', h`<p class="dim">Loading…</p>`)}
+  ${row('New movies on streaming', 'ott', h`<p class="dim">Loading…</p>`)}
+  ${row('New on TV today', 'today', h`<p class="dim">Loading…</p>`)}
+  <h2 id="best">Best and new</h2>${chips('charts.kind', Object.entries(KINDS), c.kind)}${chips('charts.span', [['week', 'This week'], ['month', 'This month'], ['year', 'This year'], ['all', 'All time']], c.span)}
   <div class="row" style="margin:6px 0 16px;flex-wrap:nowrap">${select('c-sort', [['popular', 'Most watched'], ['rating', 'Best rated'], ['new', 'Newest']], c.sort, 'data-set="charts.sort" aria-label="Sort"')}${select('c-genre', [['', 'All genres'], ...Api.genres.map(g => [g, g])], c.genre, 'data-set="charts.genre" aria-label="Genre"')}${select('c-year', [['', 'Any year'], ...Array.from({ length: y - 1949 }, (_, i) => [y - i, y - i])], c.year, 'data-set="charts.year" aria-label="Year"')}</div>
   <div id="charts" class="grid"><p class="dim">Loading…</p></div><div style="text-align:center;margin-top:16px"><button class="btn soft" data-do="morecharts">Show more</button></div>`}</div>`;
 }
-function chartQuery() { const c = ui.charts, days = { week: 7, month: 30, year: 0 }[c.span], q = { kind: c.kind, sort: c.sort, genre: c.genre, year: c.year, page: c.page || 1 }; if (!c.year && c.span !== 'all') { q.from = days ? localDay(now() - days * DAY) : new Date().getFullYear() + '-01-01'; q.to = localDay(now()); } return q; }
-const chartCard = x => { const m = mine(x.id) || Object.values(S.items).find(i => i.list && !isMovie(i) && x.id[0] === 'x' && i.ids.tmdb === x.ids.tmdb); return card(m || x, null, m ? STATUS[m.list] : x.siteRating || ''); };
-async function getRecs() {
-  const seeds = seedsOf(S); if (!seeds.length) return [];
-  if (ui.recs && ui.recs.t > now() - 36e5) return animeFirst(rankRecs(S, ui.recs.v).slice(0, 24));
-  const v = await Api.recs(seeds); ui.recs = { t: now(), v }; return animeFirst(rankRecs(S, v).slice(0, 24));
+const seasonNow = () => { const l = animeSeasons(now()); return l.find(x => x.key === ui.season) || l[0]; };
+function seasonRow() {
+  const cur = seasonNow();
+  return h`<div class="head first"><h2 id="s-name">${cur.label} anime</h2><button class="see" id="s-all" data-do="seasonall">${ui.seasonAll ? 'Show less' : 'See all'}</button></div>
+  <div class="chips">${animeSeasons(now()).map(x => h`<button class="chip" data-do="pickseason" data-v="${x.key}" aria-pressed="${String(x.key === cur.key)}">${x.label}</button>`)}</div><div id="season" class="${ui.seasonAll ? 'grid' : 'shelf'}"><p class="dim">Loading…</p></div>`;
 }
-const recCard = r => h`<div>${card(r, r.why.length ? 'Because you liked ' + r.why[0] : null)}<button class="chip" style="margin-top:6px;width:100%;padding:0 4px;font-size:13px" data-do="skip" data-id="${r.id}">Not for me</button></div>`;
+const seasonOwned = x => { const names = [x.title, ...Object.values(x.titles)].filter(Boolean).map(t => plainTitle(seasonOf(t).base)); return Object.values(S.items).find(i => i.list && isMovie(i) === isMovie(x) && Object.values(i.mal || {}).includes(x.mal)) || Object.values(S.items).find(i => i.list && isMovie(i) === isMovie(x) && (i.kind === 'anime' || isMovie(i)) && [i.title, ...Object.values(i.titles || {})].some(t => t && names.includes(plainTitle(seasonOf(t).base)))); };
+let seasonList = {};
+function seasonTile(x) {
+  seasonList[x.id] = x; const m = seasonOwned(x), soon = x.waiting || x.premiered > localDay(now()), note = soon && x.premiered ? monthDay(x.premiered + 'T12:00') : x.year;
+  const inside = h`<span class="pw">${poster(x)}${m || soon ? h`<span class="tag">${m ? STATUS[m.list] : 'Coming soon'}</span>` : ''}${x.siteRating ? h`<span class="ov"><span><i class="star">★</i> ${x.siteRating.toFixed(1)}</span></span>` : ''}</span><b>${T(x)}</b><small>${note}</small>`;
+  return m ? h`<a class="pc" href="#t-${m.id}">${inside}</a>` : h`<button class="pc" data-do="openseason" data-id="${x.id}">${inside}</button>`;
+}
+// The row shows the first page; "See all" reads the rest of the season.
+async function fillSeason() {
+  const cur = seasonNow(), all = !!ui.seasonAll, live = () => $('#season') && seasonNow().key === cur.key && !!ui.seasonAll === all, page = n => cached('season' + cur.key + n, () => Api.season(cur.year, cur.name, n)), got = [], ids = new Set();
+  const draw = (r, more) => { r.list.forEach(x => { if (!ids.has(x.id)) { ids.add(x.id); got.push(x); } }); $('#season').innerHTML = got.length ? h`${got.map(seasonTile)}${more ? h`<p class="dim">Loading more…</p>` : ''}`.s : '<p class="dim">Nothing is listed for this season yet.</p>'; };
+  try { for (let n = 1; n <= 12; n++) { const r = await page(n); if (!live()) return; draw(r, all && r.more); if (!all || !r.more) return; } }
+  catch (e) { if (live()) { const old = $('#season').querySelector('p'); if (got.length) { if (old) old.textContent = 'The rest could not be loaded. Try again in a minute.'; } else $('#season').innerHTML = '<p class="dim">MyAnimeList is not answering. Try again in a minute.</p>'; } }
+}
+function fillNew() { const soon = !!ui.soon; fill('#newnext', () => cached('new' + soon, () => Api.newNext(soon)).then(l => soon === !!ui.soon ? l : cached('new' + !soon, () => Api.newNext(!soon))), x => { keep(x); return tile(owned(x) || x, x.premiered ? monthDay(x.premiered + 'T12:00') + ' · ' + (isMovie(x) ? 'Movie release' : 'Series premiere') : null); }); }
+function chartQuery() { const c = ui.charts, days = { week: 7, month: 30, year: 0 }[c.span], q = { kind: c.kind, sort: c.sort, genre: c.genre, year: c.year, page: c.page || 1 }; if (!c.year && c.span !== 'all') { q.from = days ? localDay(now() - days * DAY) : new Date().getFullYear() + '-01-01'; q.to = localDay(now()); } return q; }
+const owned = x => mine(x.id) || Object.values(S.items).find(i => i.list && !isMovie(i) && x.id[0] === 'x' && i.ids.tmdb === x.ids.tmdb);
+const chartCard = x => { const m = owned(x); return card(m || x, null, m ? STATUS[m.list] : x.siteRating || ''); };
+const recCard = r => h`<div>${tile(r, r.why.length ? 'Like ' + r.why[0] : null)}<button class="chip" style="margin-top:6px;width:100%;padding:0 4px;font-size:13px" data-do="skip" data-id="${r.id}">Not for me</button></div>`;
 let searchN = 0;
 async function runSearch() {
   const q = ui.find.trim(), n = ++searchN, el = $('#results'); if (!q || !el) return;
@@ -337,6 +395,7 @@ function render() {
   if (gated() && location.hash !== '#login') history.replaceState(null, '', '#login');
   const x = location.hash.slice(1) || 'home', same = x === route; if (!same) { scrolls[route] = scrollY; Object.assign(ui, { shown: 60, edit: false, moreUp: '', season: null, allEps: '', about: '' }); ui.picked.clear(); route = x; }
   const y = scrollY, id = x.slice(2), sub = /^[tl]-/.test(x), v = VIEWS[x] || VIEWS.home, l = x[0] === 'l' && sub ? S.lists[id] : null, open = same && document.querySelector('details[open]') ? [...document.querySelectorAll('details')].map(d => d.open) : null;
+  const slid = {}; document.querySelectorAll('.shelf[id]').forEach(e => { slid[e.id] = e.scrollLeft; });
   const heatX = $('#heat') ? $('#heat').scrollLeft : 1e4;
   $('#bar').innerHTML = h`<div>${sub || v[2] ? h`<button data-do="back" data-up="${v[2] || (x[0] === 'l' ? 'lists' : 'home')}" aria-label="Back">${icon('back')}</button>` : ''}<h1>${sub ? (x[0] === 't' ? '' : l ? l.name : 'Favourites') : v[1]}</h1>${DEMO && !sub ? h`<span class="try">Preview with made-up titles</span>` : ''}</div>`.s;
   $('#view').innerHTML = (sub ? (x[0] === 't' ? viewTitle(id) : viewList(id)) : v[0]()).s;
@@ -346,8 +405,11 @@ function render() {
   if ($('#heat')) $('#heat').scrollLeft = heatX;
   const row = $('#seasons'), cur = row && row.querySelector('[aria-pressed=true]'); if (cur) row.scrollLeft = cur.offsetLeft - row.offsetLeft - (row.clientWidth - cur.offsetWidth) / 2;
   scrollTo(0, same ? y : sub ? 0 : TABS.some(t => t[0] === x) ? scrolls[x] || 0 : 0);
-  if (x === 'home' && $('#today')) { fill('#today', () => cached('today', Api.today).then(l => animeFirst(l)), r => { keep(r); return card(r, r.airs ? fmtTime(r.airs) + (r.network ? ', ' + r.network : '') : null, r.ep); }); fill('#theatres', () => cached('theatres', Api.theatres), r => { keep(r); return chartCard(r); }); }
-  if (x === 'discover') { if (ui.find) runSearch(); else { fill('#recs', getRecs, r => { keep(r); return recCard(r); }); ui.charts.page = 1; fill('#charts', () => Api.browse(chartQuery()), r => { keep(r); return chartCard(r); }); } }
+  if (same) document.querySelectorAll('.shelf[id]').forEach(e => { if (slid[e.id]) e.scrollLeft = slid[e.id]; });
+  if (x === 'home' && $('#pick-anime')) loadPicks();
+  if (x === 'discover') { if (ui.find) runSearch(); else { 
+    const face1 = x => { keep(x); return tile(owned(x) || x); }; fillSeason(); fillNew();
+    fill('#trending', () => cached('trending', Api.trending).then(l => animeFirst(l)), face1); fill('#theatres', () => cached('theatres', Api.theatres), face1); fill('#ott', () => cached('ott' + watchIn(), () => Api.ott(watchIn())), face1); fill('#today', () => cached('today', Api.today).then(l => animeFirst(l)), x => { keep(x); return tile(owned(x) || x, x.airs ? fmtTime(x.airs) + (x.network ? ', ' + x.network : '') : null, { label: x.ep || '' }); }); ui.charts.page = 1; fill('#charts', () => Api.browse(chartQuery()), r => { keep(r); return chartCard(r); }); } }
 }
 const memo = {}; const cached = (k, f) => memo[k] && memo[k].t > now() - 18e5 ? memo[k].p : (memo[k] = { t: now(), p: f().catch(e => { delete memo[k]; throw e; }) }).p;
 addEventListener('hashchange', () => { trail++; takeLink(); if ($('#dlg').open) $('#dlg').close(); render(); if (location.hash === '#discover') autoPaste(); });
@@ -531,6 +593,17 @@ const DO = {
   rw(d) { $('#dlg').close(); delete ui.season; change(item(d), 'Rewatch started', i => startRewatch(i, now())); render(); },
   stoprw(d) { $('#dlg').close(); change(item(d), 'Rewatch stopped', i => { const r = activeRewatch(i); if (Object.keys(r.seen).length) r.end = now(); else i.rewatches.splice(i.rewatches.indexOf(r), 1); }); render(); },
   remove(d) { $('#dlg').close(); const it = S.items[d.id]; drop([d.id]); toast('Removed from your library', () => { S.items[it.id] = touch(it, now()); delete S.deleted[it.id]; save(); render(); }); render(); },
+  pickseason(d, el) { ui.season = d.v; ui.seasonAll = false; el.parentNode.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === el)); $('#s-name').textContent = seasonNow().label + ' anime'; $('#s-all').textContent = 'See all'; const s = $('#season'); s.className = 'shelf'; s.scrollLeft = 0; s.innerHTML = '<p class="dim">Loading…</p>'; fillSeason(); },
+  seasonall() { ui.seasonAll = !ui.seasonAll; $('#s-all').textContent = ui.seasonAll ? 'Show less' : 'See all'; $('#season').className = ui.seasonAll ? 'grid' : 'shelf'; fillSeason(); },
+  // MyAnimeList lists each season by itself; open the whole show, or search for it when the names differ.
+  async openseason(d, el) {
+    const x = seasonList[d.id], names = [x.title, ...Object.values(x.titles)].filter(Boolean).map(t => seasonOf(t).base), kind = isMovie(x) ? 'movie' : ''; el.disabled = true; toast('Opening…');
+    try { for (const q of [...new Set(names)].slice(0, 2)) { const hit = (await Api.search(q, kind)).find(r => isMovie(r) === isMovie(x) && names.some(n => plainTitle(n) === plainTitle(r.title))); if (hit) { location.hash = '#t-' + keep(hit).id; return; } } ui.find = names[0]; ui.fkind = kind; render(); toast('Pick the right one'); }
+    finally { el.disabled = false; }
+  },
+  golist(d) { ui.kind = d.kind; ui.status = d.v; location.hash = '#lists'; },
+  soon(d, el) { ui.soon = d.v; el.parentNode.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === el)); fillNew(); },
+  gocharts(d) { Object.assign(ui.charts, { sort: d.sort, span: d.sort === 'new' ? 'month' : 'week', genre: '', year: '' }); render(); $('#best').scrollIntoView({ block: 'start' }); },
   skip(d) { S.skipped[d.id] = 1; save(); render(); },
   tolist(d) { const ls = Object.values(S.lists).filter(l => !l.auto); dialog(h`<h2>Add to a list</h2>${ls.map(l => h`<label class="tick"><input type="checkbox" data-inlist="${l.id}" data-id="${d.id}" ${raw((l.items || []).includes(d.id) ? 'checked' : '')}>${l.name}</label>`)}${ls.length ? '' : h`<p>You have no lists yet.</p>`}<div class="row end"><button class="btn soft" data-do="newlist">New list</button><button class="btn" data-do="close">Done</button></div>`); },
   newlist() { listDialog({}); }, editlist(d) { listDialog(S.lists[d.id]); },

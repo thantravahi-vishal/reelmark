@@ -68,3 +68,14 @@ test('Google helper', () => {
   assert.equal(JSON.parse(g.doPost({ parameter: { k, f: 'scrobble' }, postData: { contents: px } }).t).marked, 'Show tv1'); assert.equal(JSON.parse(g.doGet({ parameter: { k, f: 'scrobble', title: 'Other', episode: '2' } }).t).waiting, 'Other'); const r = post('pull'); assert.ok('1x1' in r.state.items.tv1.seen); assert.equal(post('push', { rev: r.rev, state: r.state }).inbox.length, 1);
   assert.ok(post('backup').ok); g.dailyEmail(); assert.equal(mails.length, 2); const u = new URL(post('malLogin').url); g.doGet({ parameter: { state: u.searchParams.get('state'), code: 'c' } }); assert.equal(malCalls[0][1].payload.code_verifier, u.searchParams.get('code_challenge')); assert.equal(post('malList').list[1].eps, 2); assert.ok(post('malUpdate', { items: [{ id: 1, eps: 3, score: 5, status: 'watching' }] }).ok);
 });
+test('suggestions come from completed, planned and watching only, and never repeat a title you have', () => {
+  const s = core.newState(), add = (id, list, o) => { s.items[id] = { id, kind: 'anime', title: id, year: 2020, genres: [], ids: {}, seen: {}, list, ...o }; };
+  add('a', 'done', { genres: ['Drama'] }); add('b', 'plan'); add('c', 'watching'); add('d', 'dropped', { genres: ['Horror'] }); add('e', 'hold'); add('f', 'done', { rating: 3 });
+  assert.deepEqual(core.seedsOf(s, 'anime', 0).map(i => i.id).sort(), ['a', 'b', 'c']); assert.deepEqual(core.seedsOf(s, 'movie', 0), []);
+  for (let i = 0; i < 20; i++) add('n' + i, 'done'); const one = core.seedsOf(s, 'anime', 1).map(i => i.id), two = core.seedsOf(s, 'anime', 2).map(i => i.id); assert.equal(new Set(one).size, 8); assert.notDeepEqual(one, two);
+  const c = (id, title, year, genres = []) => ({ id, kind: 'anime', title, year, genres, siteRating: 7, because: 'a' }); assert.deepEqual(core.rankRecs(s, [c('x1', 'D', 2020), c('x2', 'A', 2021), c('x3', 'A', 1990), c('x4', 'New', 2020, ['Drama'])]).map(r => r.id), ['x4', 'x3']);
+});
+
+test('anime seasons follow the calendar', () => {
+  assert.deepEqual(core.animeSeasons(new Date(2026, 11, 24)).map(x => x.label), ['Fall 2026', 'Winter 2027', 'Summer 2026', 'Spring 2026', 'Winter 2026', 'Fall 2025']); assert.equal(core.animeSeasons(new Date(2027, 0, 1))[0].key, '2027-winter');
+});

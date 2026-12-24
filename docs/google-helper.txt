@@ -688,24 +688,30 @@ function compareWith(state, friend) {
 }
 
 /* ---------- recommendations: score candidates by the tastes in your own history ---------- */
+const TASTE = ['done', 'plan', 'watching']; // only these lists say what you like
 function tasteOf(state) {
   const g = {};
   Object.values(state.items).forEach(i => {
-    if (!i.list || i.list === 'plan') return;
-    const w = i.list === 'dropped' ? -2 : (i.rating ? (i.rating - 5.5) / 2 : .5) + (i.fav ? 1.5 : 0);
+    if (!TASTE.includes(i.list)) return;
+    const w = i.list === 'plan' ? .3 : (i.rating ? (i.rating - 5.5) / 2 : .5) + (i.fav ? 1.5 : 0);
     (i.genres || []).forEach(x => { g[x] = (g[x] || 0) + w; });
   });
   const max = Math.max(1, ...Object.values(g).map(Math.abs));
   for (const k in g) g[k] /= max;
   return g;
 }
-const seedsOf = state => Object.values(state.items).filter(i => i.list && !['plan', 'dropped'].includes(i.list) && (i.fav || !i.rating || i.rating >= 7))
-  .sort((a, b) => ((b.fav ? 3 : 0) + (b.rating || 6)) - ((a.fav ? 3 : 0) + (a.rating || 6)) || (b.updated || 0) - (a.updated || 0));
+// Titles to look for more like: half your favourites and latest, half taken in turn from the rest, so the suggestions change from day to day.
+function seedsOf(state, kind, day, max = 8) {
+  const last = i => Math.max(0, ...Object.values(i.seen || {})), score = i => (i.fav ? 3 : 0) + (i.rating || 6) - (i.list === 'plan' ? 1 : 0);
+  const l = Object.values(state.items).filter(i => i.kind === kind && !i.own && TASTE.includes(i.list) && (i.fav || !i.rating || i.rating >= 7)).sort((a, b) => score(b) - score(a) || last(b) - last(a) || (a.id < b.id ? -1 : 1));
+  const top = l.slice(0, max / 2), rest = l.slice(max / 2), from = rest.length ? (day || 0) * (max / 2) % rest.length : 0; return [...top, ...rest.slice(from), ...rest.slice(0, from)].slice(0, max);
+}
 function rankRecs(state, cands) {
   const taste = tasteOf(state), m = {}, known = new Set();
-  Object.values(state.items).forEach(i => { known.add(i.id); if (i.ids && i.ids.tmdb) known.add((isMovie(i) ? 'mv' : 'x') + i.ids.tmdb); });
+  const names = {}, called = (film, t) => (film ? 'm:' : 's:') + plainTitle(t);
+  Object.values(state.items).forEach(i => { [i.title, ...Object.values(i.titles || {})].forEach(t => { if (t) (names[called(isMovie(i), t)] = names[called(isMovie(i), t)] || []).push(i.year || 0); }); known.add(i.id); if (i.ids && i.ids.tmdb) known.add((isMovie(i) ? 'mv' : 'x') + i.ids.tmdb); });
   cands.forEach(c => {
-    if (known.has(c.id) || state.skipped[c.id]) return;
+    if (known.has(c.id) || state.skipped[c.id] || (names[called(isMovie(c), c.title)] || []).some(y => !y || !c.year || Math.abs(y - c.year) <= 1)) return; // shows have no shared number, so the name decides
     const r = m[c.id] = m[c.id] || Object.assign({ score: 0, why: [] }, c);
     r.score += c.because ? 1 : 0;
     if (c.because && !r.why.includes(c.because)) r.why.push(c.because);
@@ -774,6 +780,11 @@ function readScrobble(b) {
   if (!b.title) return null; // plain form: {title, season, episode, year, imdb, tvdb}
   const s = num(b.season), e = num(b.episode);
   return { type: e != null ? 'episode' : b.type === 'episode' || b.type === 'show' ? 'episode' : 'movie', title: String(b.title), year: num(b.year), s: e != null && s == null ? 1 : s, e, ...(b.name ? { name: String(b.name).slice(0, 80) } : {}), ids: { imdb: b.imdb, tvdb: num(b.tvdb), tmdb: num(b.tmdb) } };
+}
+// The anime seasons to choose from: the current one first, then the next, then the four before.
+function animeSeasons(t) {
+  const names = ['winter', 'spring', 'summer', 'fall'], d = new Date(t), at = d.getFullYear() * 4 + Math.floor(d.getMonth() / 3);
+  return [0, 1, -1, -2, -3, -4].map(n => { const q = at + n, year = Math.floor(q / 4), name = names[q % 4]; return { key: year + '-' + name, year, name, label: name[0].toUpperCase() + name.slice(1) + ' ' + year }; });
 }
 const plainTitle = s => String(s || '').normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f]/g, '').replace(/&/g, 'and').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 // Streaming services add notes to a title: "Night Film (Telugu)", "Night Film [4K UHD]", "Night Film (Hindi Dubbed)".
