@@ -4,13 +4,13 @@ const ACCOUNT = __ACCOUNT__;
    The first time it shows the login page. Your password goes only to that page; this script never sees it. */
 const PAGE = __SERVICES__;
 const SITES = { Crunchyroll: ['https://www.crunchyroll.com/', 'https://www.crunchyroll.com/login'], Netflix: ['https://www.netflix.com/settings/viewed', 'https://www.netflix.com/login'] };
-const asked = String(args.shortcutParameter || '').trim().toLowerCase(), byItself = asked !== '', name = asked === 'netflix' ? 'Netflix' : 'Crunchyroll', KEY = 'reelmark since ' + name, LAST = 'reelmark last', inApp = config.runsInApp || config.runsFromHomeScreen;
+const asked = String(args.shortcutParameter || '').trim().toLowerCase(), byItself = asked !== '', tapped = !!(args.queryParameters || {}).tap, name = asked === 'netflix' ? 'Netflix' : 'Crunchyroll', KEY = 'reelmark since ' + name, LAST = 'reelmark last', inApp = config.runsInApp || config.runsFromHomeScreen;
 
 // iPhone gives a widget no way to show a login page, so the widget only shows how it went last time. Tapping it does the update in the app.
 function widget() {
   let last = null; try { last = JSON.parse(Keychain.get(LAST)); } catch (e) { }
   const w = new ListWidget(), text = (t, f, c) => { const x = w.addText(t); x.font = f; x.textColor = new Color(c); x.minimumScaleFactor = .7; };
-  w.backgroundColor = new Color('#14151c'); w.url = URLScheme.forRunningScript();
+  w.backgroundColor = new Color('#14151c'); const go = URLScheme.forRunningScript(); w.url = go + (go.includes('?') ? '&' : '?') + 'tap=1';
   text('Reelmark', Font.boldSystemFont(16), '#ffffff'); w.addSpacer(6);
   text(last ? last.text : 'Tap to update', Font.systemFont(14), last && last.bad ? '#ff9d85' : '#f4f4f8');
   if (last) { w.addSpacer(6); const d = new DateFormatter(); d.useShortDateStyle(); d.useShortTimeStyle(); text(d.string(new Date(last.at)), Font.systemFont(12), '#a6a9b8'); }
@@ -50,4 +50,4 @@ async function run() {
 if (config.runsInWidget) Script.setWidget(widget());
 else try { await run(); } catch (e) { const t = String(e.message || e); remember(t, true); await tell('Reelmark could not update', t); }
 Script.complete();
-if (byItself && inApp) App.close(); // started by an automation, so get out of the way
+if ((byItself || tapped) && inApp) App.close(); // started from the widget, a shortcut or an automation, so go back to where you were
