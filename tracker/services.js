@@ -1,0 +1,66 @@
+/* What is playing, and what was watched before. Used by the page script and by the worker.
+   Netflix and Crunchyroll are asked with your own login, only for the title and the episode numbers. These are not official services for other apps, so they can change. */
+const num = v => v === '' || v == null || isNaN(v) ? null : +v;
+const getJson = async (url, o) => { const r = await fetch(url, { credentials: 'include', ...o }); if (!r.ok) throw new Error('answer ' + r.status); return r.json(); };
+
+const Netflix = {
+  known: {},
+  async info(id) {
+    if (this.known[id]) return this.known[id];
+    const v = (await getJson('https://www.netflix.com/nq/website/memberapi/release/metadata?movieid=' + id)).video; if (!v) return null;
+    if (v.type !== 'show') return this.known[id] = { type: 'movie', title: v.title, year: num(v.year) };
+    for (const s of v.seasons || []) for (const e of s.episodes || []) this.known[e.id || e.episodeId] = { type: 'episode', title: v.title, season: num(s.seq), episode: num(e.seq), name: e.title || '' };
+    return this.known[id] || (this.known[v.currentEpisode] && String(v.id) === String(id) ? this.known[v.currentEpisode] : null);
+  },
+  async history(since) {
+    const out = [];
+    for (let pg = 0; pg < 5; pg++) {
+      const l = (await getJson('https://www.netflix.com/api/shakti/mre/viewingactivity?pg=' + pg + '&pgSize=20')).viewedItems || [];
+      for (const x of l) { if (!(x.date > since)) return out; if (x.duration && x.bookmark != null && x.bookmark < x.duration * .85) continue; const i = await this.info(x.movieID); if (i) out.push({ ...i, at: x.date }); }
+      if (l.length < 20) break;
+    }
+    return out;
+  },
+};
+const Crunchyroll = {
+  async token() { // the same request the site makes for itself when you are logged in
+    if (this.t && this.t.until > Date.now()) return this.t;
+    const r = await getJson('https://www.crunchyroll.com/auth/v1/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: 'Basic ' + btoa('cr_web:') }, body: 'grant_type=etp_rt_cookie' });
+    return this.t = { a: r.access_token, id: r.account_id, until: Date.now() + (r.expires_in - 60) * 1000 };
+  },
+  async ask(path) { const t = await this.token(); return getJson('https://www.crunchyroll.com/content/v2/' + path.replace('{me}', t.id), { headers: { Authorization: 'Bearer ' + t.a } }); },
+  read(p) { const m = p && p.episode_metadata; if (m) { const e = num(m.episode_number) || num(m.sequence_number); return e && m.series_title ? { type: 'episode', title: m.series_title, season: num(m.season_number) || 1, seasonName: m.season_title || '', episode: e, name: p.title || '' } : null; } return p && p.type === 'movie' ? { type: 'movie', title: p.title } : null; },
+  async info(id) { return this.read(((await this.ask('cms/objects/' + id + '?locale=en-US')).data || [])[0]); },
+  async history(since) {
+    const out = [];
+    for (let pg = 1; pg < 6; pg++) {
+      const l = (await this.ask('{me}/watch-history?page_size=50&page=' + pg + '&locale=en-US')).data || [];
+      for (const x of l) { const at = Date.parse(x.date_played); if (!(at > since)) return out; const d = x.panel && x.panel.episode_metadata && x.panel.episode_metadata.duration_ms; if (!x.fully_watched && !(d && x.playhead * 1000 > d * .85)) continue; const i = this.read(x.panel); if (i) out.push({ ...i, at }); }
+      if (l.length < 50) break;
+    }
+    return out;
+  },
+};
+
+/* Every other service: read the words the page itself shows about what is playing. */
+const SE = [/\bS(?:eason)?\s*(\d{1,3})\s*[,:;|·•\-–]*\s*E(?:p(?:isode)?)?\.?\s*(\d{1,4})\b/i];
+const numbers = t => { for (const r of SE) { const m = String(t || '').match(r); if (m) return { season: +m[1], episode: +m[2] }; } return null; };
+const tidy = t => String(t || '').replace(/^\s*(watch|stream)\s+/i, '').replace(/\s*[|–-]\s*(prime video|jiohotstar|disney\+ hotstar|disney\+|hotstar|sonyliv|sony liv|zee5|apple tv\+?|netflix|crunchyroll).*$/i, '').replace(/\s+(online|full (movie|episode).*|all (seasons|episodes).*)$/i, '').replace(/\s*[,:|·•\-–(]*\s*(season\s*\d+|s\d+\s*e\d+|s\d+).*$/i, '').trim();
+function readPage(doc, media) {
+  const text = s => { const e = doc.querySelector(s); return e ? e.textContent.replace(/\s+/g, ' ').trim() : ''; };
+  for (const s of doc.querySelectorAll('script[type="application/ld+json"]')) { // facts written for search engines
+    let l; try { l = JSON.parse(s.textContent); } catch (e) { continue; }
+    for (const x of [].concat(l['@graph'] || l)) { if (!x) continue; const season = x.partOfSeason && num(x.partOfSeason.seasonNumber), show = (x.partOfSeries || (x.partOfSeason && x.partOfSeason.partOfSeries) || {}).name; if (x['@type'] === 'TVEpisode' && show && num(x.episodeNumber)) return { type: 'episode', title: show, season: season || 1, episode: +x.episodeNumber, name: x.name || '' }; }
+  }
+  const prime = text('.atvwebplayersdk-title-text'); // Prime Video's player
+  if (prime) { const sub = text('.atvwebplayersdk-subtitle-text'), n = numbers(sub); return n ? { type: 'episode', title: prime, ...n, name: sub.replace(SE[0], '').trim() } : sub ? null : { type: 'movie', title: prime }; }
+  const lines = []; if (media && media.title) lines.push(media.title, media.artist, media.album);
+  lines.push(doc.title, (doc.querySelector('meta[property="og:title"]') || {}).content);
+  let n = null; for (const l of lines) if (n = numbers(l)) break;
+  if (!n) { const w = doc.createTreeWalker(doc.body, 4); let seen = 0; for (let t; !n && seen < 1500 && (t = w.nextNode());) { const p = t.parentElement; if (t.data.trim().length < 3 || t.data.length > 80 || !p || /^(SCRIPT|STYLE|NOSCRIPT)$/.test(p.tagName) || p.closest('li,ul,[role=list],[class*=episode-list i],[class*=tray i]')) continue; seen++; n = numbers(t.data); } }
+  const path = doc.location.pathname, slug = (path.match(/\/(?:shows|tv-shows|web-series|show|movies|movie)\/(?:details\/)?([a-z0-9-]{2,})/i) || [])[1], show = /\/(shows|tv-shows|web-series|show|episode)\//i.test(path);
+  const word = slug && !/^\d+$/.test(slug) ? slug.replace(/-\d{4,}$/, '').replace(/-/g, ' ') : '';
+  if (n) { const own = [media && media.artist, media && media.album, media && media.title].map(tidy).find(x => x && !numbers(x) && x.length > 1 && !(media && x === tidy(media.title) && (media.artist || media.album))); const t = show && word || own || tidy(doc.title); return t ? { type: 'episode', title: t, ...n, name: '' } : null; }
+  if (show) return { type: 'episode', title: word || tidy(doc.title), season: null, episode: null };
+  const t = tidy((media && media.title) || doc.title); return t && /\/movies?\//i.test(path) ? { type: 'movie', title: t } : null;
+}

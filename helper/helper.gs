@@ -20,7 +20,7 @@ function readLibrary() { var t = file().getBlob().getDataAsString('UTF-8'); retu
 function writeLibrary(s) { file().setContent(JSON.stringify(s)); var r = rev() + 1; props().setProperty('rev', String(r)); return r; }
 function rev() { return +(props().getProperty('rev') || 0); }
 function locked(f) { var l = LockService.getScriptLock(); l.waitLock(25000); try { return f(); } finally { l.releaseLock(); } }
-function inbox(v) { if (v) props().setProperty('inbox', JSON.stringify(v.slice(-40))); return JSON.parse(props().getProperty('inbox') || '[]'); }
+function inbox(v) { if (v) { v = v.slice(-40); while (JSON.stringify(v).length > 6000) v.shift(); props().setProperty('inbox', JSON.stringify(v)); } return JSON.parse(props().getProperty('inbox') || '[]'); }
 
 function startTimers() {
   ScriptApp.getProjectTriggers().forEach(function (x) { ScriptApp.deleteTrigger(x); });
@@ -78,11 +78,22 @@ function push(b) {
   });
 }
 function scrobble(b) {
+  if (b.items) return { items: report(b.items.slice(0, 40)) }; // the browser tracker sends several at once
   var q = readScrobble(b); if (!q) return { ignored: true };
+  var r = report([b])[0]; return r === 'waiting' ? { ok: true, waiting: q.title } : { ok: true, marked: q.title };
+}
+/* Says for each viewing: marked, known (marked before), waiting (the app looks it up next time it opens) or none. */
+function report(list) {
   return locked(function () {
-    var s = readLibrary(), ts = Date.now();
-    if (s && applyScrobble(s, q, ts)) { writeLibrary(s); setNext(s); return { ok: true, marked: q.title }; }
-    q.ts = ts; inbox(inbox().concat([q])); return { ok: true, waiting: q.title }; // the app looks it up next time it opens
+    var s = readLibrary() || newState(), now = Date.now(), changed = false, wait = inbox();
+    var out = list.map(function (b) {
+      var q = readScrobble(b); if (!q) return 'none';
+      var at = +b.at > now - 400 * DAY && +b.at < now ? +b.at : now, it = findItem(s, q), old = it && JSON.stringify([it.seen, it.rewatches]);
+      if (it && applyScrobble(s, q, at)) { if (JSON.stringify([it.seen, it.rewatches]) === old) return 'known'; changed = true; return 'marked'; }
+      if (it && b.service) return 'none'; // the title is there, but not this episode
+      q.ts = at; while (wait.some(function (x) { return x.ts === q.ts; })) q.ts++; wait.push(q); return 'waiting';
+    });
+    if (changed) { writeLibrary(s); setNext(s); } inbox(wait); return out;
   });
 }
 

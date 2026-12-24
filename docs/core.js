@@ -337,7 +337,7 @@ function readScrobble(b) {
   }
   if (!b.title) return null; // plain form: {title, season, episode, year, imdb, tvdb}
   const s = num(b.season), e = num(b.episode);
-  return { type: e != null ? 'episode' : b.type === 'episode' || b.type === 'show' ? 'episode' : 'movie', title: String(b.title), year: num(b.year), s: e != null && s == null ? 1 : s, e, ids: { imdb: b.imdb, tvdb: num(b.tvdb), tmdb: num(b.tmdb) } };
+  return { type: e != null ? 'episode' : b.type === 'episode' || b.type === 'show' ? 'episode' : 'movie', title: String(b.title), year: num(b.year), s: e != null && s == null ? 1 : s, e, ...(b.name ? { name: String(b.name).slice(0, 80) } : {}), ids: { imdb: b.imdb, tvdb: num(b.tvdb), tmdb: num(b.tmdb) } };
 }
 const plainTitle = s => String(s || '').normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f]/g, '').replace(/&/g, 'and').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 function findItem(state, q) {
@@ -345,11 +345,18 @@ function findItem(state, q) {
   return all.find(i => ['imdb', 'tvdb', 'tmdb'].some(k => ids[k] && i.ids && String(i.ids[k]) === String(ids[k]))) ||
     all.find(i => (!q.year || !i.year || Math.abs(i.year - q.year) <= 1) && [i.title, ...Object.values(i.titles || {})].some(t => t && plainTitle(t) === plainTitle(q.title))) || null;
 }
+/* Which episode a report means. Services count seasons differently, so a matching episode name decides first, then season and number, then the number counted from the very first episode. */
+function reportedEp(it, q) {
+  const l = it.eps || [], name = plainTitle(q.name), plain = /^(episode|ep|e|part|chapter)? ?\d*$/;
+  if (name.length > 3 && !plain.test(name)) { const same = l.filter(e => plainTitle(e.name) === name); if (same.length === 1) return same[0]; }
+  const exact = l.find(e => e.s === q.s && e.n === q.e); if (exact) return exact;
+  const main = l.filter(e => e.s > 0); return q.s === 1 && q.e > main.filter(e => e.s === 1).length ? main[q.e - 1] || null : null;
+}
 function applyScrobble(state, q, ts) {
   const it = findItem(state, q); if (!it) return null;
-  if (isMovie(it)) return mark(it, ['m'], ts, ts);
-  const e = q.e == null ? nextEp(it, ts) : (it.eps || []).find(x => x.s === q.s && x.n === q.e);
-  return e ? mark(it, [epKey(e)], ts, ts) : null;
+  if (isMovie(it)) return 'm' in currentSeen(it) ? it : mark(it, ['m'], ts, Date.now());
+  const e = q.e == null ? nextEp(it, ts) : reportedEp(it, q);
+  return !e ? null : epKey(e) in currentSeen(it) ? it : mark(it, [epKey(e)], ts, Date.now());
 }
 
-if (typeof module !== 'undefined') module.exports = { sharedList, shortImg, fullImg, CATALOGUE, epLabel, schedule, progress, newState, nextEp, upcomingEp, progress, mark, unmark, startRewatch, events, stats, mergeStates, schedule, makeICS, makeListCSV, makeHistoryCSV, makeRSS, shareProfile, compareWith, rankRecs, malPlan, malApply, readScrobble, findItem, applyScrobble, matchesRules, listItems, sortItems, plainTitle, epKey, epTime, isMovie, activeRewatch, titleOf, localDay, touch, seedsOf, isCaughtUp, streaks, DAY };
+if (typeof module !== 'undefined') module.exports = { reportedEp, sharedList, shortImg, fullImg, CATALOGUE, epLabel, schedule, progress, newState, nextEp, upcomingEp, progress, mark, unmark, startRewatch, events, stats, mergeStates, schedule, makeICS, makeListCSV, makeHistoryCSV, makeRSS, shareProfile, compareWith, rankRecs, malPlan, malApply, readScrobble, findItem, applyScrobble, matchesRules, listItems, sortItems, plainTitle, epKey, epTime, isMovie, activeRewatch, titleOf, localDay, touch, seedsOf, isCaughtUp, streaks, DAY };

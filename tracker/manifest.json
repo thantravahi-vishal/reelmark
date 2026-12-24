@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Reelmark Tracker",
+  "version": "1.0",
+  "description": "Marks what you finish watching in your Reelmark library.",
+  "icons": { "128": "icon.png" },
+  "action": { "default_popup": "popup.html", "default_icon": "icon.png", "default_title": "Reelmark Tracker" },
+  "permissions": ["storage", "alarms"],
+  "host_permissions": ["https://script.google.com/*", "https://script.googleusercontent.com/*", "https://www.netflix.com/*", "https://www.crunchyroll.com/*"],
+  "background": { "service_worker": "worker.js" },
+  "content_scripts": [
+    { "matches": ["https://thantravahi-vishal.github.io/reelmark/*"], "js": ["connect.js"], "run_at": "document_idle" },
+    { "matches": ["https://*.netflix.com/*", "https://*.crunchyroll.com/*", "https://*.primevideo.com/*", "https://www.amazon.in/gp/video/*", "https://www.amazon.com/gp/video/*", "https://*.hotstar.com/*", "https://*.sonyliv.com/*", "https://*.zee5.com/*", "https://tv.apple.com/*", "https://*.disneyplus.com/*"], "js": ["services.js", "watch.js"], "all_frames": true, "run_at": "document_idle" }
+  ]
+}

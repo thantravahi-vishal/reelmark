@@ -1,5 +1,5 @@
 /* Keeps the app itself available offline. Your library is stored separately, in the phone's own database. */
-const V = 'reelmark-15', FILES = ['./', 'index.html', 'app.css', 'config.js', 'core.js', 'list.html', 'list.js', 'sweep.js', 'api.js', 'importers.js', 'ui.js', 'account.js', 'google-helper.txt', 'simkl-export.txt', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+const V = 'reelmark-16', FILES = ['./', 'index.html', 'app.css', 'config.js', 'core.js', 'list.html', 'list.js', 'sweep.js', 'api.js', 'importers.js', 'ui.js', 'account.js', 'google-helper.txt', 'simkl-export.txt', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== V && x !== 'pics').map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

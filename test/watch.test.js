@@ -130,3 +130,15 @@ test('a shared list shows only its own titles, follows changes, and closes', () 
   assert.match(sam('share', { list: 'la' }).error, /not in your account/); sam('unshare', { list: 'la' }); assert.ok(any('shared', { id }).name); assert.match(any('share', { list: 'la' }).error, /no longer valid/); for (const bad of ['', 'x', null, '0'.repeat(20)]) assert.match(any('shared', { id: bad }).error, /no longer shared/);
   x.post('unshare', { list: 'la' }); assert.match(any('shared', { id }).error, /no longer shared/);
 });
+
+/* ---------- automatic tracking ---------- */
+test('reports find the right episode when services count seasons differently', () => {
+  const it = { eps: [[1, 1, 'Cruelty'], [1, 2, 'Trainer'], [1, 3, 'Episode 3'], [2, 1, 'Flame'], [2, 2, 'Deep Sleep']].map(([s, n, name]) => ({ s, n, name })) }, f = (s, e, name) => { const r = core.reportedEp(it, { s, e, name }); return r && r.s + 'x' + r.n; };
+  assert.equal(f(3, 9, 'Deep Sleep'), '2x2'); assert.equal(f(2, 1, 'Other name'), '2x1'); assert.equal(f(1, 5, ''), '2x2'); assert.equal(f(1, 9, ''), null); assert.equal(f(3, 1, 'Episode 1'), null); assert.equal(f(1, 3, 'Episode 3'), '1x3');
+});
+test('the tracker\'s reports are marked with their own dates, once, for the right person', () => {
+  const { x, r, sam } = two(), T = x.G.t, send = (k, items) => JSON.parse(x.g.doPost({ parameter: { f: 'scrobble', k }, postData: { contents: JSON.stringify({ items }) } }).t); sam('push', { rev: 0, state: lib([tv(1, 'Show', [T - 9 * D, T - 8 * D]), 'plan'], [mv(2, 'Film', '2020-01-01'), 'plan']) }); x.post('push', { rev: 0, state: lib([tv(1, 'Show', [T - 9 * D]), 'plan']) });
+  const ep = { service: 'Netflix', type: 'episode', title: 'Show', season: 1, episode: 2, at: T - 2 * D }, l = [ep, { service: 'Netflix', type: 'movie', title: 'Film', at: T - D }, { ...ep, episode: 40 }, { ...ep, title: 'Brand New' }, { ...ep, title: 'Brand New', episode: 1 }, {}];
+  assert.deepEqual(send(r.token, l).items, ['marked', 'marked', 'none', 'waiting', 'waiting', 'none']); const p = sam('pull'); assert.equal(p.state.items.tv1.seen['1x2'], T - 2 * D); assert.equal(p.state.items.tv1.list, 'watching'); assert.equal(p.state.items.mv2.list, 'done'); assert.deepEqual(send(r.token, [ep]).items, ['known']); assert.equal(sam('pull').rev, p.rev);
+  assert.deepEqual(x.post('pull').state.items.tv1.seen, {}); assert.match(send('x'.repeat(64), [ep]).error, /no longer valid/); const box = sam('push', p).inbox; assert.equal(new Set(box.map(q => q.ts)).size, 2);
+});

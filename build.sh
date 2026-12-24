@@ -5,5 +5,6 @@ cp -r app dist/app; cp -r app dist/preview; cp demo.js dist/preview/; rm dist/pr
 sed -i 's|<!--demo-->|<script src="demo.js"></script>|; /manifest.webmanifest/d' dist/preview/index.html; sed -i '/<!--demo-->/d' dist/app/index.html
 { cat helper/helper.gs helper/push.gs helper/people.gs; printf '\n/* ---------- shared with the app ---------- */\n'; cat app/core.js app/sweep.js | grep -v '^if (typeof module'; } > dist/google-helper.txt
 cp dist/google-helper.txt dist/app/
+(cd tracker && python3 -m zipfile -c ../dist/app/reelmark-tracker.zip *)
 (cd dist/app && python3 -m zipfile -c ../reelmark-app.zip *)
 rm -rf docs; cp -r dist/app docs; touch docs/.nojekyll # GitHub Pages serves docs/
