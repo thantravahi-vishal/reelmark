@@ -356,7 +356,8 @@ function allowed(k) {
   who = ''; return false;
 }
 function tmdbKey() { return props().getProperty('tmdb') || as('', function () { return props().getProperty('tmdb'); }) || ''; }
-function about() { var p = person(); return { name: p.name, owner: !who, email: who ? p.email || '' : '' }; }
+var VERSION = 2; // the app asks for the newest script when this is lower than it needs
+function about() { var p = person(); return { v: VERSION, name: p.name, owner: !who, email: who ? p.email || '' : '' }; }
 
 /* The app stretches the password before sending it, so this script never sees the password itself. */
 function sealPass(salt, pass) { return b64u(sha(utf8(salt + ':' + pass))); }
