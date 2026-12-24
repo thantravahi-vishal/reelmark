@@ -53,7 +53,7 @@ const RealApi = (() => {
       catch (e) { throw Object.assign(new Error('No connection to ' + name + '. Check your internet and try again.'), { offline: true }); }
       if (r.status === 404) return null;
       if ((r.status === 429 || r.status >= 500) && n < tries) { await sleep((tries < 3 ? 1200 : 2000) * 2 ** n); continue; }
-      if (r.status === 401 && name === 'TMDB') throw new Error('TMDB did not accept your key. Check it in You, then Setup.');
+      if (r.status === 401 && name.startsWith('TMDB')) throw new Error('TMDB did not accept your key. Check it in You, then Setup.');
       if (!r.ok) throw new Error(name + ' answered with error ' + r.status + '.');
       const v = await r.json(); cache.set(url, { t: Date.now(), v }); return v;
     }
@@ -61,11 +61,11 @@ const RealApi = (() => {
   const tm = p => getJSON('TVmaze', 18, 10000, TM + p);
   // Jikan allows 60 calls a minute. The quiet check for new seasons keeps to its own slow lane, so what you are waiting for never queues behind it.
   const jk = p => getJSON('Jikan', 3, 1500, JK + p, undefined, 1), jkQuiet = p => getJSON('Jikan, quiet', 1, 1700, JK + p);
-  function td(p, q) {
+  function td(p, q, quiet) { // the quiet lane is for fetching ahead, so it never holds up what is on the screen
     const k = key(); if (!k) throw Object.assign(new Error('Add your free TMDB key first.'), { needKey: true });
     const u = new URLSearchParams(q || {}), bearer = k.length > 40; // the long token goes in a header, the short key in the address
     if (!bearer) u.set('api_key', k);
-    const at = base => getJSON('TMDB', 30, 1000, base + p + '?' + u, bearer ? { headers: { Authorization: 'Bearer ' + k } } : undefined);
+    const at = base => getJSON(quiet ? 'TMDB, quiet' : 'TMDB', quiet ? 6 : 30, 1000, base + p + '?' + u, bearer ? { headers: { Authorization: 'Bearer ' + k } } : undefined);
     return at(tdHost).catch(e => { if (!e.offline) throw e; const other = tdHost === TD ? TD2 : TD; return at(other).then(v => { tdHost = other; return v; }); }); // some Indian networks block TMDB's main address, so its second one is tried
   }
   const fromTdTv = t => ({ id: 'x' + t.id, kind: (t.origin_country || []).includes('JP') && (t.genre_ids || []).includes(16) ? 'anime' : 'tv', title: t.name, premiered: t.first_air_date || '', year: t.first_air_date ? +t.first_air_date.slice(0, 4) : 0,
@@ -182,15 +182,21 @@ const RealApi = (() => {
   }
   /* The same season from TMDB, for when MyAnimeList is slow or down. Having an episode in those months is not enough (Doraemon always has one):
      the show, or one of its seasons, must have started then. A start in the last two weeks of a quarter counts for the next one. */
-  async function seasonAlt(year, name) {
+  // Shows that are new that season need one step, so they are handed to `part` first. Older shows need a look at their seasons, most popular first.
+  async function seasonAlt(year, name, part = () => { }, quiet) {
     const m = ['winter', 'spring', 'summer', 'fall'].indexOf(name) * 3, from = localDay(new Date(year, m, -13)), to = localDay(new Date(year, m + 3, -14)), base = { with_original_language: 'ja', with_genres: 16, sort_by: 'popularity.desc' };
-    const list = q => td('/discover/tv', { ...base, ...q }).then(r => r.results), found = await Promise.all([1, 2, 3].map(page => list({ 'first_air_date.gte': from, 'first_air_date.lte': to, page })).concat([1, 2, 3, 4].map(page => list({ 'air_date.gte': from, 'air_date.lte': to, page }))));
-    const all = [...new Map([].concat(...found).map(t => [t.id, t])).values()].filter(t => fromTdTv(t).kind === 'anime'), within = d => !!d && d >= from && d <= to;
-    const rows = await Promise.all(all.map(async t => {
-      const x = { ...fromTdTv(t), summary: '', pop: t.popularity || 0 }; if (within(t.first_air_date)) return { ...x, began: t.first_air_date, part: '' };
-      try { const s = ((await td('/tv/' + t.id)).seasons || []).filter(s => s.season_number > 0 && within(s.air_date)).pop(); return s ? { ...x, began: s.air_date, part: s.name || 'Season ' + s.season_number, cover: s.poster_path ? TMDB_IMG + s.poster_path : '' } : null; } catch (e) { return null; }
-    }));
-    return { more: false, list: rows.filter(Boolean).sort((a, b) => b.pop - a.pop) };
+    const within = d => !!d && d >= from && d <= to, got = new Map(), byPop = l => l.sort((a, b) => b.pop - a.pop), result = () => byPop([...got.values()]);
+    const list = (kind, pages) => Promise.all(pages.map(page => td('/discover/tv', { ...base, [kind + '.gte']: from, [kind + '.lte']: to, page }, quiet))).then(l => [...new Map([].concat(...l.map(r => r.results)).map(t => [t.id, t])).values()].filter(t => fromTdTv(t).kind === 'anime').map(t => ({ ...fromTdTv(t), summary: '', pop: t.popularity || 0 })));
+    const older = list('air_date', [1, 2, 3, 4]); older.catch(() => { });
+    (await list('first_air_date', [1, 2, 3])).forEach(x => got.set(x.id, { ...x, began: x.premiered, part: '' })); if (got.size) part(result());
+    const rest = byPop((await older).filter(x => !got.has(x.id) && !within(x.premiered))); let missed = 0;
+    for (let n = 0; n < rest.length; n += 24) {
+      await Promise.all(rest.slice(n, n + 24).map(async x => {
+        try { const s = ((await td('/tv/' + x.ids.tmdb, undefined, quiet)).seasons || []).filter(s => s.season_number > 0 && within(s.air_date)).pop(); if (s) got.set(x.id, { ...x, began: s.air_date, part: s.name || 'Season ' + s.season_number, cover: s.poster_path ? TMDB_IMG + s.poster_path : '' }); } catch (e) { missed++; }
+      }));
+      if (got.size) part(result());
+    }
+    return { more: false, missed, list: result() };
   }
   const trending = async () => (await td('/trending/all/week')).results.filter(x => x.media_type === 'movie' || x.media_type === 'tv').map(x => ({ ...(x.media_type === 'movie' ? fromMovie(x) : fromTdTv(x)), wide: x.backdrop_path ? TMDB_IMG.replace(/w\d+$/, 'w780') + x.backdrop_path : '' }));
   // Films and new series that came out in the last month, or come in the next two.
