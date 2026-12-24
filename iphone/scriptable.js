@@ -4,8 +4,19 @@ const ACCOUNT = __ACCOUNT__;
    The first time it shows the login page. Your password goes only to that page; this script never sees it. */
 const PAGE = __SERVICES__;
 const SITES = { Crunchyroll: ['https://www.crunchyroll.com/', 'https://www.crunchyroll.com/login'], Netflix: ['https://www.netflix.com/settings/viewed', 'https://www.netflix.com/login'] };
-const asked = String(args.shortcutParameter || '').trim().toLowerCase(), byItself = asked !== '', name = asked === 'netflix' ? 'Netflix' : 'Crunchyroll', KEY = 'reelmark since ' + name;
+const asked = String(args.shortcutParameter || '').trim().toLowerCase(), byItself = asked !== '', name = asked === 'netflix' ? 'Netflix' : 'Crunchyroll', KEY = 'reelmark since ' + name, LAST = 'reelmark last', inApp = config.runsInApp || config.runsFromHomeScreen;
 
+// iPhone gives a widget no way to show a login page, so the widget only shows how it went last time. Tapping it does the update in the app.
+function widget() {
+  let last = null; try { last = JSON.parse(Keychain.get(LAST)); } catch (e) { }
+  const w = new ListWidget(), text = (t, f, c) => { const x = w.addText(t); x.font = f; x.textColor = new Color(c); x.minimumScaleFactor = .7; };
+  w.backgroundColor = new Color('#14151c'); w.url = URLScheme.forRunningScript();
+  text('Reelmark', Font.boldSystemFont(16), '#ffffff'); w.addSpacer(6);
+  text(last ? last.text : 'Tap to update', Font.systemFont(14), last && last.bad ? '#ff9d85' : '#f4f4f8');
+  if (last) { w.addSpacer(6); const d = new DateFormatter(); d.useShortDateStyle(); d.useShortTimeStyle(); text(d.string(new Date(last.at)), Font.systemFont(12), '#a6a9b8'); }
+  return w;
+}
+const remember = (text, bad) => { try { Keychain.set(LAST, JSON.stringify({ at: Date.now(), text, bad: !!bad })); } catch (e) { } };
 async function tell(title, body) { console.log(title + '. ' + body); const n = new Notification(); n.title = title; n.body = body; await n.schedule(); }
 // A plain text page of the same site is enough to ask from. The full page runs the site's own scripts, and Scriptable lists their errors as if they were ours.
 async function history(web, since) { const r = await readFrom(web, SITES[name][0].match(/^https:\/\/[^\/]+/)[0] + '/robots.txt', since); return r.error ? readFrom(web, SITES[name][0], since) : r; }
@@ -21,6 +32,7 @@ async function send(items) {
 async function run() {
   const web = new WebView(), since = Keychain.contains(KEY) ? +Keychain.get(KEY) : Date.now() - 14 * 864e5; let r = await history(web, since);
   if (/answer 40/.test(r.error || '')) { // not logged in here yet
+    if (!inApp) throw new Error('Log in to ' + name + ' first: open Scriptable and run Reelmark there. In an automation, turn on Run In App.');
     await web.loadURL(SITES[name][1]); await web.present(true); r = await history(web, since);
     if (/answer 40/.test(r.error || '')) throw new Error('You are not logged in to ' + name + ' yet. Run this again and log in.');
   }
@@ -31,9 +43,11 @@ async function run() {
     Keychain.set(KEY, String(some[some.length - 1].at)); // only what has arrived counts as done
   }
   const more = [n.waiting ? n.waiting + ' more will be added when you open Reelmark.' : '', n.none ? n.none + ' not found in your library.' : ''].filter(Boolean).join(' ');
+  remember(done.length ? done.length + ' marked from ' + name + ': ' + done[done.length - 1] : 'Up to date with ' + name);
   if (done.length || more) await tell(done.length ? done.length + ' marked from ' + name : name + ' history read', [done.slice(-5).join(', '), more].filter(Boolean).join('. '));
   else if (byItself) console.log('Up to date.'); else await tell('Up to date', 'Nothing new on ' + name + '.');
 }
-try { await run(); } catch (e) { await tell('Reelmark could not update', String(e.message || e)); }
+if (config.runsInWidget) Script.setWidget(widget());
+else try { await run(); } catch (e) { const t = String(e.message || e); remember(t, true); await tell('Reelmark could not update', t); }
 Script.complete();
-if (byItself) App.close(); // started by an automation, so get out of the way
+if (byItself && inApp) App.close(); // started by an automation, so get out of the way
