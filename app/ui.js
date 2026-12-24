@@ -80,8 +80,7 @@ function viewHome() {
   ${freshRow()}
   ${recent.length ? row('Recently watched', 's-recent', recent.map(e => tile(e.it, monthDay(e.ts) + (e.ep ? ', ' + epLabel(e.ep) : ''), { label: '' })), h`<a class="see" href="#history">See all</a>`) : ''}
   ${soon.length ? row('Airing next', 's-soon', soon.map(x => tile(x.it, monthDay(x.t) + (x.allDay ? '' : ', ' + fmtTime(x.t)), { label: x.ep ? epLabel(x.ep) : 'Release' })), h`<a class="see" href="#calendar">See all</a>`) : ''}
-  ${PLAN.map(([k, name]) => { const l = sortItems(all.filter(i => i.kind === k && i.list === 'plan'), 'added', S.settings.titleLang, t); return l.length ? row('Plan to watch · ' + name, 's-plan-' + k, l.slice(0, 20).map(i => tile(i)), seeList(k, 'plan')) : ''; })}
-  ${PICKS.map(([k, name]) => row(name + ' for you', 'pick-' + k, pickCards(k)))}`;
+  ${PLAN.map(([k, name]) => { const l = sortItems(all.filter(i => i.kind === k && i.list === 'plan'), 'added', S.settings.titleLang, t); return l.length ? row('Plan to watch · ' + name, 's-plan-' + k, l.slice(0, 20).map(i => tile(i)), seeList(k, 'plan')) : ''; })}`;
 }
 /* ---------- suggestions, one row for each kind, from what you completed, plan and are watching ---------- */
 const PLAN = [['anime', 'Anime'], ['movie', 'Movies'], ['tv', 'TV']], PICKS = [['anime', 'Anime'], ['movie', 'Movies'], ['tv', 'Series']], picks = {};
@@ -156,6 +155,7 @@ function viewDiscover() {
   return h`<form class="searchbar" data-form="search"><input id="q" type="search" enterkeyhint="search" placeholder="Title, or a link you copied" value="${ui.find}" aria-label="Search" autocomplete="off"><button type="button" class="btn soft" data-do="paste" aria-label="Paste and search">${icon('paste')}</button></form>
   <div id="results">${ui.find ? h`<p class="dim">Searching…</p>` : h`
   ${seasonRow()}
+  ${PICKS.map(([k, name]) => row(name + ' for you', 'pick-' + k, pickCards(k)))}
   <div class="head"><h2>New & next</h2><button class="see" data-do="gocharts" data-sort="new">See all</button></div><div class="seg">${[['', 'Released'], ['1', 'Coming soon']].map(([v, l]) => h`<button data-do="soon" data-v="${v}" aria-pressed="${String(v === (ui.soon || ''))}">${l}</button>`)}</div><div id="newnext" class="shelf"><p class="dim">Loading…</p></div>
   ${row('Trending · this week', 'trending', h`<p class="dim">Loading…</p>`, h`<button class="see" data-do="gocharts" data-sort="popular">See all</button>`)}
   ${row('In theatres', 'theatres', h`<p class="dim">Loading…</p>`)}
@@ -421,7 +421,7 @@ function render() {
   const row = $('#seasons'), cur = row && row.querySelector('[aria-pressed=true]'); if (cur) row.scrollLeft = cur.offsetLeft - row.offsetLeft - (row.clientWidth - cur.offsetWidth) / 2;
   scrollTo(0, same ? y : sub ? 0 : [...TABS, ...TOPS].some(t => t[0] === x) ? scrolls[x] || 0 : 0);
   if (same) document.querySelectorAll('.shelf[id]').forEach(e => { if (slid[e.id]) e.scrollLeft = slid[e.id]; });
-  if (x === 'home' && $('#pick-anime')) loadPicks();
+  if ($('#pick-anime')) loadPicks();
   if (x === 'discover') { if (ui.find) runSearch(); else { 
     const face1 = x => { keep(x); return tile(owned(x) || x); }; fillSeason(); fillNew();
     fill('#trending', () => cached('trending', Api.trending).then(l => animeFirst(l)), face1); fill('#theatres', () => cached('theatres', Api.theatres), face1); fill('#ott', () => cached('ott' + watchIn(), () => Api.ott(watchIn())), face1); fill('#today', () => cached('today', Api.today).then(l => animeFirst(l)), x => { keep(x); return tile(owned(x) || x, x.airs ? fmtTime(x.airs) + (x.network ? ', ' + x.network : '') : null, { label: x.ep || '' }); }); ui.charts.page = 1; fill('#charts', () => Api.browse(chartQuery()), r => { keep(r); return chartCard(r); }); } }
