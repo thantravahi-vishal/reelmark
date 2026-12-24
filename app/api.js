@@ -45,21 +45,22 @@ const RealApi = (() => {
     return slot.then(job);
   }
   const cache = new Map();
-  async function getJSON(name, max, per, url, opt) {
+  async function getJSON(name, max, per, url, opt, tries = 3) {
     const hit = cache.get(url); if (hit && Date.now() - hit.t < 36e5) return hit.v;
     for (let n = 0; ; n++) {
       let r;
-      try { r = await paced(name, max, per, () => fetch(url, opt)); }
+      try { r = await paced(name, max, per, () => { const c = new AbortController(), t = setTimeout(() => c.abort(), tries < 3 ? 7000 : 20000); return fetch(url, { ...opt, signal: c.signal }).finally(() => clearTimeout(t)); }); }
       catch (e) { throw Object.assign(new Error('No connection to ' + name + '. Check your internet and try again.'), { offline: true }); }
       if (r.status === 404) return null;
-      if ((r.status === 429 || r.status >= 500) && n < 3) { await sleep(2000 * 2 ** n); continue; }
+      if ((r.status === 429 || r.status >= 500) && n < tries) { await sleep((tries < 3 ? 1200 : 2000) * 2 ** n); continue; }
       if (r.status === 401 && name === 'TMDB') throw new Error('TMDB did not accept your key. Check it in You, then Setup.');
       if (!r.ok) throw new Error(name + ' answered with error ' + r.status + '.');
       const v = await r.json(); cache.set(url, { t: Date.now(), v }); return v;
     }
   }
   const tm = p => getJSON('TVmaze', 18, 10000, TM + p);
-  const jk = p => getJSON('Jikan', 2, 1500, JK + p);
+  // Jikan allows 60 calls a minute. The quiet check for new seasons keeps to its own slow lane, so what you are waiting for never queues behind it.
+  const jk = p => getJSON('Jikan', 3, 1500, JK + p, undefined, 1), jkQuiet = p => getJSON('Jikan, quiet', 1, 1700, JK + p);
   function td(p, q) {
     const k = key(); if (!k) throw Object.assign(new Error('Add your free TMDB key first.'), { needKey: true });
     const u = new URLSearchParams(q || {}), bearer = k.length > 40; // the long token goes in a header, the short key in the address
@@ -175,9 +176,14 @@ const RealApi = (() => {
   const ott = async c => (await td('/discover/movie', { watch_region: c, with_watch_monetization_types: 'flatrate', sort_by: 'popularity.desc', 'primary_release_date.gte': localDay(Date.now() - 120 * 864e5), 'primary_release_date.lte': localDay(Date.now()) })).results.map(fromMovie);
   const malItem = a => { const from = (a.aired && a.aired.from || '').slice(0, 10); return { id: 'ma' + a.mal_id, mal: a.mal_id, kind: a.type === 'Movie' ? 'movie' : 'anime', title: a.title_english || a.title, titles: { en: a.title_english || a.title, romaji: a.title, ja: a.title_japanese || '' }, other: a.title_synonyms || [], year: a.year || +from.slice(0, 4) || 0, premiered: from, waiting: a.status === 'Not yet aired', siteRating: a.score || 0, ids: {}, genres: [], img: a.images && a.images.jpg ? a.images.jpg.large_image_url || a.images.jpg.image_url : '' }; };
   // One anime season from MyAnimeList, new seasons of older shows included, most followed first.
-  async function season(year, name, page) {
-    const r = await jk('/seasons/' + year + '/' + name + '?sfw=true&page=' + (page || 1)); if (!r) return { list: [], more: false };
+  async function season(year, name, page, quiet) {
+    const r = await (quiet ? jkQuiet : jk)('/seasons/' + year + '/' + name + '?sfw=true&page=' + (page || 1)); if (!r) return { list: [], more: false };
     return { more: !!(r.pagination && r.pagination.has_next_page), list: r.data.filter(a => !['Music', 'PV', 'CM'].includes(a.type)).sort((a, b) => (b.members || 0) - (a.members || 0)).map(a => ({ ...malItem(a), year: a.year || year })) };
+  }
+  // The same season from TMDB, for when MyAnimeList is slow or down: every anime with an episode in those three months.
+  async function seasonAlt(year, name, page) {
+    const m = ['winter', 'spring', 'summer', 'fall'].indexOf(name) * 3, r = await td('/discover/tv', { with_original_language: 'ja', with_genres: 16, 'air_date.gte': localDay(new Date(year, m, 1)), 'air_date.lte': localDay(new Date(year, m + 3, 0)), sort_by: 'popularity.desc', page: page || 1 });
+    return { more: r.page < Math.min(r.total_pages, 6), list: r.results.map(fromTdTv).filter(x => x.kind === 'anime') };
   }
   const trending = async () => (await td('/trending/all/week')).results.filter(x => x.media_type === 'movie' || x.media_type === 'tv').map(x => ({ ...(x.media_type === 'movie' ? fromMovie(x) : fromTdTv(x)), wide: x.backdrop_path ? TMDB_IMG.replace(/w\d+$/, 'w780') + x.backdrop_path : '' }));
   // Films and new series that came out in the last month, or come in the next two.
@@ -191,13 +197,13 @@ const RealApi = (() => {
     try {
       if (q.svc === 'TMDB') return await td(q.path, q.q);
       if (q.svc === 'Wikidata') return await getJSON('Wikidata', 1, 1000, 'https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q.q));
-      return await (q.svc === 'Jikan' ? jk : tm)(q.path);
+      return await (q.svc === 'Jikan' ? jkQuiet : tm)(q.path);
     } catch (e) { return undefined; }
   }
   // Which season of which show each anime entry is. Read only while importing from Simkl; about 3.5 MB.
   const animeMap = async () => { const r = await fetch('https://raw.githubusercontent.com/Anime-Lists/anime-lists/master/anime-list-master.xml'); if (!r.ok) throw new Error('The anime season list did not answer.'); return r.text(); };
   const checkKey = async () => { await td('/configuration'); return true; };
-  return { get, search, find, fromUrl, animeTitles, recs, browse, today, theatres, ott, trending, newNext, season, ask, watch, animeMap, checkKey, hasMovies: () => !!key(), genres: [...new Set(Object.values(GENRES))].sort() };
+  return { get, search, find, fromUrl, animeTitles, recs, browse, today, theatres, ott, trending, newNext, season, seasonAlt, ask, watch, animeMap, checkKey, hasMovies: () => !!key(), genres: [...new Set(Object.values(GENRES))].sort() };
 })();
 
 if (typeof module !== 'undefined') module.exports = { RealApi, joinFound, nameScore };

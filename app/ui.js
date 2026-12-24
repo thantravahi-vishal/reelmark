@@ -196,7 +196,7 @@ const seasonNow = () => { const l = animeSeasons(now()); return l.find(x => x.ke
 function seasonRow() {
   const cur = seasonNow();
   return h`<div class="head first"><h2 id="s-name">${cur.label} anime</h2><button class="see" id="s-all" data-do="seasonall">${ui.seasonAll ? 'Show less' : 'See all'}</button></div>
-  <div class="chips">${animeSeasons(now()).map(x => h`<button class="chip" data-do="pickseason" data-v="${x.key}" aria-pressed="${String(x.key === cur.key)}">${x.label}</button>`)}</div><div id="season" class="${ui.seasonAll ? 'grid' : 'shelf'}"><p class="dim">Loading…</p></div>`;
+  <div class="chips">${animeSeasons(now()).map((x, i) => h`<button class="chip" data-do="pickseason" data-v="${x.key}" aria-pressed="${String(x.key === cur.key)}">${x.label}${i < 2 ? h`<i class="when">${i ? 'Next' : 'Airing now'}</i>` : ''}</button>`)}</div><div id="season" class="${ui.seasonAll ? 'grid' : 'shelf'}"><p class="dim">Loading…</p></div>`;
 }
 const seasonOwned = x => { const names = [x.title, ...Object.values(x.titles)].filter(Boolean).map(t => plainTitle(seasonOf(t).base)); return Object.values(S.items).find(i => i.list && isMovie(i) === isMovie(x) && Object.values(i.mal || {}).includes(x.mal)) || Object.values(S.items).find(i => i.list && isMovie(i) === isMovie(x) && (i.kind === 'anime' || isMovie(i)) && [i.title, ...Object.values(i.titles || {})].some(t => t && names.includes(plainTitle(seasonOf(t).base)))); };
 let seasonList = {};
@@ -207,11 +207,26 @@ function seasonTile(x, alias) {
 }
 // The row shows the first page; "See all" reads the rest of the season.
 async function fillSeason() {
-  const cur = seasonNow(), all = !!ui.seasonAll, live = () => $('#season') && seasonNow().key === cur.key && !!ui.seasonAll === all, page = n => cached('season' + cur.key + n, () => Api.season(cur.year, cur.name, n)), got = [], ids = new Set();
-  const draw = (r, more) => { r.list.forEach(x => { if (!ids.has(x.id)) { ids.add(x.id); got.push(x); } }); $('#season').innerHTML = got.length ? h`${got.map(x => seasonTile(x))}${more ? h`<p class="dim">Loading more…</p>` : ''}`.s : '<p class="dim">Nothing is listed for this season yet.</p>'; };
-  try { for (let n = 1; n <= 12; n++) { const r = await page(n); if (!live()) return; draw(r, all && r.more); if (!all || !r.more) return; } }
-  catch (e) { if (live()) { const old = $('#season').querySelector('p'); if (got.length) { if (old) old.textContent = 'The rest could not be loaded. Try again in a minute.'; } else $('#season').innerHTML = '<p class="dim">MyAnimeList is not answering. Try again in a minute.</p>'; } }
+  const cur = seasonNow(), all = !!ui.seasonAll, live = () => $('#season') && seasonNow().key === cur.key && !!ui.seasonAll === all, got = [], ids = new Set();
+  const draw = (r, more) => { r.list.forEach(x => { if (!ids.has(x.id)) { ids.add(x.id); got.push(x); } }); $('#season').innerHTML = got.length ? h`${got.map(x => x.mal ? seasonTile(x) : (keep(x), tile(owned(x) || x, null, owned(x) ? { label: STATUS[owned(x).list] } : {})))}${more ? h`<p class="dim">Loading more…</p>` : ''}`.s : '<p class="dim">Nothing is listed for this season yet.</p>'; };
+  const mal = n => cached('season' + cur.key + n, () => n === 1 ? firstPage(cur) : Api.season(cur.year, cur.name, n)), alt = n => cached('alt' + cur.key + n, () => Api.seasonAlt(cur.year, cur.name, n));
+  let page = mal;
+  try {
+    for (let n = 1; n <= 12; n++) {
+      let r; if (n === 1 && Api.seasonAlt && Api.hasMovies()) { // two seconds for MyAnimeList, then TMDB steps in
+        const own = mal(1).catch(() => null); r = await Promise.race([own, new Promise(ok => setTimeout(ok, 2000))]);
+        if (!r) { const b = alt(1).catch(() => null); r = await b; if (r && r.list.length) page = alt; else r = await mal(1); }
+      } else r = await page(n);
+      if (!live()) return; draw(r, all && r.more); if (!all || !r.more) break;
+    }
+    nearSeasons();
+  } catch (e) { if (live()) { const old = $('#season').querySelector('p'); if (got.length) { if (old) old.textContent = 'The rest could not be loaded. Try again in a minute.'; } else $('#season').innerHTML = '<p class="dim">This season could not be loaded.</p><button class="btn soft" data-do="pickseason" data-v="' + cur.key + '">Try again</button>'; } }
 }
+// The start of each season is kept for a day, and the other seasons are fetched ahead, so switching is instant.
+const seasonKey = x => 'reelmark-season-' + x.key, savedSeason = x => { try { const v = JSON.parse(localStorage.getItem(seasonKey(x))); return v && now() - v.t < DAY ? v.r : null; } catch (e) { return null; } };
+async function firstPage(x, quiet) { const old = savedSeason(x); if (old) return old; const r = await Api.season(x.year, x.name, 1, quiet); if (r.list.length && !DEMO) try { localStorage.setItem(seasonKey(x), JSON.stringify({ t: now(), r })); } catch (e) { } return r; }
+let ahead = false;
+async function nearSeasons() { if (ahead || DEMO) return; ahead = true; const l = animeSeasons(now()); try { Object.keys(localStorage).filter(k => k.startsWith('reelmark-season-') && !l.some(x => seasonKey(x) === k)).forEach(k => localStorage.removeItem(k)); for (const x of l) await firstPage(x, true); } catch (e) { } ahead = false; }
 function fillNew() { const soon = !!ui.soon; fill('#newnext', () => cached('new' + soon, () => Api.newNext(soon)).then(l => soon === !!ui.soon ? l : cached('new' + !soon, () => Api.newNext(!soon))).then(kindOnly), x => { keep(x); return tile(owned(x) || x, x.premiered ? monthDay(x.premiered + 'T12:00') + ' · ' + (isMovie(x) ? 'Movie release' : 'Series premiere') : null); }); }
 function chartQuery() { const c = ui.charts, days = { week: 7, month: 30, year: 0 }[c.span], q = { kind: c.kind, sort: c.sort, genre: c.genre, year: c.year, page: c.page || 1 }; if (!c.year && c.span !== 'all') { q.from = days ? localDay(now() - days * DAY) : new Date().getFullYear() + '-01-01'; q.to = localDay(now()); } return q; }
 const owned = x => mine(x.id) || Object.values(S.items).find(i => i.list && !isMovie(i) && x.id[0] === 'x' && i.ids.tmdb === x.ids.tmdb);
@@ -687,7 +702,7 @@ const DO = {
   rw(d) { $('#dlg').close(); delete ui.season; change(item(d), 'Rewatch started', i => startRewatch(i, now())); render(); },
   stoprw(d) { $('#dlg').close(); change(item(d), 'Rewatch stopped', i => { const r = activeRewatch(i); if (Object.keys(r.seen).length) r.end = now(); else i.rewatches.splice(i.rewatches.indexOf(r), 1); }); render(); },
   remove(d) { $('#dlg').close(); const it = S.items[d.id]; drop([d.id]); toast('Removed from your library', () => { S.items[it.id] = touch(it, now()); delete S.deleted[it.id]; save(); render(); }); render(); },
-  pickseason(d, el) { ui.animeSeason = d.v; ui.seasonAll = false; el.parentNode.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === el)); $('#s-name').textContent = seasonNow().label + ' anime'; $('#s-all').textContent = 'See all'; const s = $('#season'); s.className = 'shelf'; s.scrollLeft = 0; s.innerHTML = '<p class="dim">Loading…</p>'; fillSeason(); },
+  pickseason(d, el) { ui.animeSeason = d.v; ui.seasonAll = false; document.querySelectorAll('.chip[data-do=pickseason]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === d.v)); $('#s-name').textContent = seasonNow().label + ' anime'; $('#s-all').textContent = 'See all'; const s = $('#season'); s.className = 'shelf'; s.scrollLeft = 0; s.innerHTML = '<p class="dim">Loading…</p>'; fillSeason(); },
   seasonall() { ui.seasonAll = !ui.seasonAll; $('#s-all').textContent = ui.seasonAll ? 'Show less' : 'See all'; $('#season').className = ui.seasonAll ? 'grid' : 'shelf'; fillSeason(); },
   // MyAnimeList lists each season by itself; open the whole show, or search for it when the names differ.
   async openseason(d, el) {
