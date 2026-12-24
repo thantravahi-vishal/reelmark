@@ -338,7 +338,8 @@ function invites(v) { var now = Date.now(); if (v) props().setProperty('invites'
 function everyone() { return [''].concat(people().map(function (x) { return x.id; }).filter(String)); }
 function person() { return people().filter(function (x) { return x.id === who; })[0] || { id: who, name: '' }; }
 function me() { return who ? person().email || '' : Session.getEffectiveUser().getEmail(); }
-function email(m) { m.to = me(); if (m.to) MailApp.sendEmail(m); }
+// Google always sends from the address of whoever runs this script; only the name can be chosen.
+function email(m) { m.name = 'Reelmark'; m.to = me(); if (m.to) MailApp.sendEmail(m); }
 // One person's trouble must not stop the others.
 function each(f) { everyone().forEach(function (id) { try { as(id, f); } catch (e) { console.warn('Problem for ' + (id || 'the owner') + ': ' + (e.message || e)); } }); }
 function newToken() { var t = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, ''); props().setProperty('token', t); return t; }
