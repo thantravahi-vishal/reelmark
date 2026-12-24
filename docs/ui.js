@@ -33,7 +33,7 @@ function drawn(it) {
     `<path d="M50 240V120a30 30 0 0 1 60 0V240z" fill="${b}"/><path d="M62 240V126a18 18 0 0 1 36 0V240z" fill="${a}"/><path d="M62 240 20 260H140L98 240z" fill="${d}"/><circle cx="${20 + r(5)}" cy="54" r="5" fill="${d}"/><circle cx="130" cy="${70 + r(2)}" r="4" fill="${d}"/><circle cx="110" cy="40" r="3" fill="${d}"/>`][k];
   const words = T(it).split(' '), lines = ['']; words.forEach(w => { const l = lines.length - 1; if (lines[l] && (lines[l] + ' ' + w).length > 12) lines.push(w); else lines[l] = (lines[l] + ' ' + w).trim(); });
   const long = Math.max(...lines.map(l => l.length)), fs = Math.min(18, 190 / Math.max(long, 6));
-  return raw(`<svg viewBox="0 0 160 240" preserveAspectRatio="xMidYMid slice" role="img" aria-label="${esc(T(it))}"><rect width="160" height="240" fill="${a}"/>${art}<g class="cap"><rect y="${236 - lines.slice(0, 4).length * fs * 1.2 - 10}" width="160" height="200" fill="${a}"/><g fill="${d}" font-family="Noto Sans,Arial,sans-serif" font-weight="800" font-size="${fs}">${lines.slice(0, 4).map((l, i, x) => `<text x="12" y="${230 - (x.length - 1 - i) * fs * 1.2}">${esc(l)}</text>`).join('')}</g></g></svg>`);
+  return raw(`<svg viewBox="0 0 160 240" preserveAspectRatio="xMidYMid slice" role="img" aria-label="${esc(T(it))}"><rect width="160" height="240" fill="${a}"/>${art}<g class="cap"><rect y="${236 - lines.slice(0, 4).length * fs * 1.2 - 10}" width="160" height="200" fill="${a}"/><g fill="${d}" font-family="Outfit,Arial,sans-serif" font-weight="800" font-size="${fs}">${lines.slice(0, 4).map((l, i, x) => `<text x="12" y="${230 - (x.length - 1 - i) * fs * 1.2}">${esc(l)}</text>`).join('')}</g></g></svg>`);
 }
 const poster = it => h`<span class="poster">${it.img && /^https:/.test(it.img) ? h`<img src="${it.img}" alt="" loading="lazy" data-id="${it.id}" data-title="${it.title}">` : drawn(it)}</span>`;
 const glow = it => h`<span class="glow" aria-hidden="true">${poster(it)}</span>`; // the poster as coloured light behind it
@@ -402,9 +402,9 @@ const viewAbout = () => h`${FEATURES.map(([t, l]) => h`<div class="panel"><h3>${
   <div class="panel"><h3>Credits</h3><p>TV and anime data from <a href="https://www.tvmaze.com" target="_blank" rel="noopener">TVmaze</a>, licensed <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA</a>.</p>${DEMO ? '' : h`<p><img src="https://www.themoviedb.org/assets/2/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg" alt="TMDB" width="130"></p>`}<p>This product uses the TMDB API but is not endorsed or certified by TMDB.</p><p>Where to watch: <a href="https://www.justwatch.com" target="_blank" rel="noopener">JustWatch</a>, through TMDB.</p><p>Japanese and Romaji titles and anime sequels from <a href="https://jikan.moe" target="_blank" rel="noopener">Jikan</a>. TV sequels from <a href="https://www.wikidata.org" target="_blank" rel="noopener">Wikidata</a>. Anime seasons in Simkl files are matched with <a href="https://github.com/Anime-Lists/anime-lists" target="_blank" rel="noopener">Anime-Lists</a>.</p><p class="dim">Reelmark is independent. It is not connected to Simkl or any other tracker.</p></div>`;
 
 /* ---------- moving between screens ---------- */
-const TABS = [['home', 'Home', 'home'], ['calendar', 'Calendar', 'cal'], ['discover', 'Discover', 'find'], ['lists', 'Lists', 'lists'], ['you', 'You', 'you']];
+const TABS = [['home', 'Home', 'home'], ['calendar', 'Calendar', 'cal'], ['discover', 'Discover', 'find'], ['you', 'You', 'you']];
 const TOPS = [['home', 'Dashboard'], ['lists', 'Watchlists'], ['mylists', 'Custom lists']];
-const VIEWS = { home: [viewHome, 'Reelmark'], calendar: [viewCalendar, 'Calendar'], discover: [viewDiscover, 'Discover'], lists: [viewLists, 'Reelmark'], mylists: [viewMyLists, 'Reelmark', 'lists'], you: [viewYou, 'You'], review: [viewReview, 'In review', 'you'], history: [viewHistory, 'History', 'you'], friends: [viewFriends, 'Friends', 'you'], setup: [viewSetup, 'Setup', 'you'], about: [viewAbout, 'Features', 'you'] };
+const VIEWS = { home: [viewHome, 'Reelmark'], calendar: [viewCalendar, 'Calendar'], discover: [viewDiscover, 'Discover'], lists: [viewLists, 'Reelmark', 'home'], mylists: [viewMyLists, 'Reelmark', 'home'], you: [viewYou, 'You'], review: [viewReview, 'In review', 'you'], history: [viewHistory, 'History', 'you'], friends: [viewFriends, 'Friends', 'you'], setup: [viewSetup, 'Setup', 'you'], about: [viewAbout, 'Features', 'you'] };
 let route = '', trail = 0; const scrolls = {};
 function render() {
   if (gated() && location.hash !== '#login') history.replaceState(null, '', '#login');
@@ -412,14 +412,14 @@ function render() {
   const y = scrollY, id = x.slice(2), sub = /^[tl]-/.test(x), v = VIEWS[x] || VIEWS.home, l = x[0] === 'l' && sub ? S.lists[id] : null, open = same && document.querySelector('details[open]') ? [...document.querySelectorAll('details')].map(d => d.open) : null;
   const tops = !sub && TOPS.some(t => t[0] === x) || !VIEWS[x] && !sub, slid = {}; document.querySelectorAll('.shelf[id]').forEach(e => { slid[e.id] = e.scrollLeft; });
   const heatX = $('#heat') ? $('#heat').scrollLeft : 1e4;
-  $('#bar').innerHTML = h`<div>${sub || v[2] && !tops ? h`<button data-do="back" data-up="${sub && x[0] === 'l' ? 'mylists' : v[2] || 'home'}" aria-label="Back">${icon('back')}</button>` : ''}<h1>${sub ? (x[0] === 't' ? '' : l ? l.name : 'Favourites') : v[1]}</h1>${DEMO && !sub ? h`<span class="try">Preview with made-up titles</span>` : ''}</div>${tops ? h`<nav class="tops" aria-label="Your library">${TOPS.map(([k, n]) => h`<a href="#${k}" ${raw(k === x ? 'aria-current="page"' : '')}>${n}</a>`)}</nav>` : ''}`.s;
+  $('#bar').innerHTML = h`<div>${sub || v[2] && !tops ? h`<button data-do="back" data-up="${sub && x[0] === 'l' ? 'mylists' : v[2] || 'home'}" aria-label="Back">${icon('back')}</button>` : ''}${!sub && v[1] === 'Reelmark' ? h`<h1 class="name">Reel<span>mark</span></h1>` : h`<h1>${sub ? (x[0] === 't' ? '' : l ? l.name : 'Favourites') : v[1]}</h1>`}${DEMO && !sub ? h`<span class="try">Preview with made-up titles</span>` : ''}${canRefresh() && !sub ? h`<button id="refresh" class="${syncing ? 'spin' : ''}" data-do="refresh" aria-label="Refresh">${icon('again')}</button>` : ''}</div>${tops ? h`<nav class="tops" aria-label="Your library">${TOPS.map(([k, n]) => h`<a href="#${k}" ${raw(k === x ? 'aria-current="page"' : '')}>${n}</a>`)}</nav>` : ''}`.s;
   $('#view').innerHTML = (sub ? (x[0] === 't' ? viewTitle(id) : viewList(id)) : v[0]()).s;
   document.body.classList.toggle('gate', x === 'login'); document.body.classList.toggle('art', !!$('.detail')); if (x === 'setup' && local.me && local.me.owner && !DEMO) loadPeople();
   $('#nav').innerHTML = TABS.map(([k, n, i]) => h`<a href="#${k}" ${raw(k === x || v[2] === k && !sub ? 'aria-current="page"' : '')}>${icon(i)}${n}</a>`.s).join('');
   if (open) document.querySelectorAll('details').forEach((d, i) => { if (open[i] !== undefined) d.open = open[i]; });
   if ($('#heat')) $('#heat').scrollLeft = heatX;
   const row = $('#seasons'), cur = row && row.querySelector('[aria-pressed=true]'); if (cur) row.scrollLeft = cur.offsetLeft - row.offsetLeft - (row.clientWidth - cur.offsetWidth) / 2;
-  scrollTo(0, same ? y : sub ? 0 : TABS.some(t => t[0] === x) ? scrolls[x] || 0 : 0);
+  scrollTo(0, same ? y : sub ? 0 : [...TABS, ...TOPS].some(t => t[0] === x) ? scrolls[x] || 0 : 0);
   if (same) document.querySelectorAll('.shelf[id]').forEach(e => { if (slid[e.id]) e.scrollLeft = slid[e.id]; });
   if (x === 'home' && $('#pick-anime')) loadPicks();
   if (x === 'discover') { if (ui.find) runSearch(); else { 
@@ -532,12 +532,22 @@ async function syncNow(quiet) {
 /* What arrived, and a button to look again. Refresh collects what Scriptable has already sent; it cannot start Scriptable. */
 let syncErr = '';
 const seenKeys = () => new Set(events(S).map(e => e.it.id + ':' + e.key));
+const canRefresh = () => !!local.helper && !local.expired;
+// Home stays quiet unless something needs you: no connection, a film still waiting, or a title that could not be matched.
 function freshRow() {
-  if (DEMO || !local.helper) return ''; const n = local.news || {};
-  return h`<div id="fresh"><div class="fresh"><span><b>${syncing ? 'Checking…' : syncErr ? 'Could not check' : local.lastSync ? 'Checked ' + fmtTime(local.lastSync) + (n.now ? ', ' + n.now + ' new' : ', nothing new') : 'Not checked yet'}</b><small>${syncErr && !syncing ? syncErr : n.names ? 'Last added ' + fmtDay(n.at) + ', ' + fmtTime(n.at) + ': ' + n.names.join(', ') + (n.n > n.names.length ? ' and ' + (n.n - n.names.length) + ' more' : '') : 'New viewings from Scriptable show up here.'}</small></span><button class="btn soft" data-do="refresh" ${raw(syncing ? 'disabled' : '')}>${icon('again')}Refresh</button></div>
-  ${n.waiting ? h`<p class="note"><b>${n.waiting} waiting to be added.</b> ${n.why}</p>` : ''}${(n.lost || []).map((x, i) => h`<div class="fresh"><span><b>${x.title}</b><small>${x.what}. It could not be matched, so it is not marked.</small></span><button class="btn soft" data-do="findlost" data-v="${i}">Find it</button><button class="btn soft" data-do="droplost" data-v="${i}" aria-label="Dismiss ${x.title}">${icon('close')}</button></div>`)}</div>`;
+  const n = local.news || {}; if (!canRefresh()) return h`<div id="fresh"></div>`;
+  return h`<div id="fresh">${syncErr && !syncing ? h`<p class="note"><b>Could not check for new viewings.</b> ${syncErr}</p>` : ''}${n.waiting ? h`<p class="note"><b>${n.waiting} waiting to be added.</b> ${n.why}</p>` : ''}${(n.lost || []).map((x, i) => h`<div class="fresh"><span><b>${x.title}</b><small>${x.what}. It could not be matched, so it is not marked.</small></span><button class="btn soft" data-do="findlost" data-v="${i}">Find it</button><button class="btn soft" data-do="droplost" data-v="${i}" aria-label="Dismiss ${x.title}">${icon('close')}</button></div>`)}</div>`;
 }
-function paintFresh() { const el = $('#fresh'); if (el) el.outerHTML = freshRow(); }
+function paintFresh() { const el = $('#fresh'), b = $('#refresh'); if (el) el.outerHTML = freshRow(); if (b) b.classList.toggle('spin', syncing); }
+// Pull down to refresh, in the Home Screen app. A browser has its own.
+const PULL = 72; let pullY = null, pulled = 0;
+const pullTo = (d, on) => { const e = $('#pull'); pulled = d; e.style.transform = `translate(-50%,${Math.min(d, 96)}px) rotate(${d * 3}deg)`; e.style.opacity = Math.min(1, d / PULL); e.classList.toggle('ready', d >= PULL); e.classList.toggle('spin', !!on); };
+if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) {
+  addEventListener('touchstart', e => { pullY = scrollY <= 0 && e.touches.length === 1 && canRefresh() && !syncing && !$('#dlg').open && !gated() ? [e.touches[0].clientX, e.touches[0].clientY] : null; }, { passive: true });
+  addEventListener('touchmove', e => { if (!pullY) return; const dx = Math.abs(e.touches[0].clientX - pullY[0]), dy = e.touches[0].clientY - pullY[1]; if (!pulled && dx > Math.abs(dy)) { pullY = null; return; } pullTo(scrollY <= 0 && dy > 0 ? dy * .5 : 0); }, { passive: true });
+  const end = async () => { if (!pullY) return; pullY = null; if (pulled < PULL) return pullTo(0); pullTo(PULL, true); try { await DO.refresh(); } finally { pullTo(0); } };
+  addEventListener('touchend', end); addEventListener('touchcancel', () => { pullY = null; pullTo(0); });
+}
 const busyTyping = () => !!document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
 // Things a media player reported that are not in the library yet.
 async function takeInbox(list) {
@@ -654,7 +664,10 @@ const DO = {
   dl(d) { const t = now(), day = localDay(t); ({ json: () => download('reelmark-backup-' + day + '.json', JSON.stringify(S), 'application/json'), lists: () => download('reelmark-lists-' + day + '.csv', '\ufeff' + makeListCSV(Object.values(S.items).filter(i => i.list), t), 'text/csv'), history: () => download('reelmark-history-' + day + '.csv', '\ufeff' + makeHistoryCSV(S), 'text/csv'), rss: () => download('reelmark-history.rss', makeRSS(S, t), 'application/rss+xml'), ics: () => download('reelmark-calendar.ics', makeICS(S, t), 'text/calendar') })[d.v](); },
   copyfeed(d) { copy(local.helper + '?k=' + local.token + '&f=' + d.v, d.v === 'ical' ? 'Copied. On iPhone: Calendar, Calendars, Add Calendar, Add Subscription Calendar.' : 'Link copied'); },
   async copyscript() { const r = await fetch('google-helper.txt'); if (!r.ok) throw new Error('The script did not load. Try again.'); copy(await r.text(), 'Script copied'); },
-  async refresh() { if (await syncNow(true) === true) toast(local.news.now ? plural(local.news.now, 'viewing') + ' added' : 'Nothing new'); },
+  async refresh() {
+    if (syncing) return; const ok = await syncNow(true), n = local.news || {}; Object.keys(memo).forEach(k => delete memo[k]); render();
+    if (ok === true) toast(n.now ? 'Added ' + n.names.join(', ') + (n.now > n.names.length ? ' and ' + (n.now - n.names.length) + ' more' : '') : n.waiting || (n.lost || []).length ? 'Nothing added. See the note on Home.' : 'Nothing new'); else if (syncErr) toast('Could not check. ' + syncErr);
+  },
   findlost(d) { const x = local.news.lost.splice(+d.v, 1)[0]; saveLocal(); ui.find = x.title; location.hash = '#discover'; },
   droplost(d) { local.news.lost.splice(+d.v, 1); saveLocal(); paintFresh(); },
   sync() { syncNow(); }, async backupnow() { try { await syncNow(true); await helper('backup'); toast('Backup saved to your Drive and emailed'); } catch (e) { toast(e.message); } },
