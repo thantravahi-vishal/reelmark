@@ -4,7 +4,7 @@ const ACCOUNT = __ACCOUNT__;
    The first time it shows the login page. Your password goes only to that page; this script never sees it. */
 const PAGE = __SERVICES__;
 const SITES = { Crunchyroll: ['https://www.crunchyroll.com/', 'https://www.crunchyroll.com/login'], Netflix: ['https://www.netflix.com/settings/viewed', 'https://www.netflix.com/login'] };
-const asked = String(args.shortcutParameter || '').trim().toLowerCase(), byItself = asked !== '', tapped = !!(args.queryParameters || {}).tap, name = asked === 'netflix' ? 'Netflix' : 'Crunchyroll', KEY = 'reelmark since ' + name, LAST = 'reelmark last', inApp = config.runsInApp || config.runsFromHomeScreen;
+const asked = String(args.shortcutParameter || (args.plainTexts || [])[0] || '').trim().toLowerCase(), byItself = asked !== '', tapped = !!(args.queryParameters || {}).tap, name = asked === 'netflix' ? 'Netflix' : 'Crunchyroll', KEY = 'reelmark since ' + name, LAST = 'reelmark last', inApp = config.runsInApp || config.runsFromHomeScreen;
 
 // iPhone gives a widget no way to show a login page, so the widget only shows how it went last time. Tapping it does the update in the app.
 function widget() {
@@ -32,7 +32,7 @@ async function send(items) {
 async function run() {
   const web = new WebView(), since = Keychain.contains(KEY) ? +Keychain.get(KEY) : Date.now() - 14 * 864e5; let r = await history(web, since);
   if (/answer 40/.test(r.error || '')) { // not logged in here yet
-    if (!inApp) throw new Error('Log in to ' + name + ' first: open Scriptable and run Reelmark there. In an automation, turn on Run In App.');
+    if (!inApp) throw new Error('Log in to ' + name + ' first: open Scriptable and run Reelmark there. In a shortcut, turn on Open When Run (Run In App in older versions).');
     await web.loadURL(SITES[name][1]); await web.present(true); r = await history(web, since);
     if (/answer 40/.test(r.error || '')) throw new Error('You are not logged in to ' + name + ' yet. Run this again and log in.');
   }
