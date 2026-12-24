@@ -206,16 +206,18 @@ function seasonTile(x, alias) {
   return m ? h`<a class="pc" href="#t-${m.id}">${inside}</a>` : h`<button class="pc" data-do="openseason" data-id="${x.id}">${inside}</button>`;
 }
 // The row shows the first page; "See all" reads the rest of the season.
+// A show from TMDB, shown as the season that started: its poster, its year and the day it began.
+function startTile(x) { keep(x); const m = owned(x), soon = x.began > localDay(now()); return tile({ ...x, id: (m || x).id, year: +x.began.slice(0, 4), img: x.cover || x.img, titles: m && m.titles }, [x.part, monthDay(x.began + 'T12:00')].filter(Boolean).join(' · '), { label: m ? STATUS[m.list] : soon ? 'Coming soon' : x.part ? '' : 'New' }); }
 async function fillSeason() {
   const cur = seasonNow(), all = !!ui.seasonAll, live = () => $('#season') && seasonNow().key === cur.key && !!ui.seasonAll === all, got = [], ids = new Set();
-  const draw = (r, more) => { r.list.forEach(x => { if (!ids.has(x.id)) { ids.add(x.id); got.push(x); } }); $('#season').innerHTML = got.length ? h`${got.map(x => x.mal ? seasonTile(x) : (keep(x), tile(owned(x) || x, null, owned(x) ? { label: STATUS[owned(x).list] } : {})))}${more ? h`<p class="dim">Loading more…</p>` : ''}`.s : '<p class="dim">Nothing is listed for this season yet.</p>'; };
-  const mal = n => cached('season' + cur.key + n, () => n === 1 ? firstPage(cur) : Api.season(cur.year, cur.name, n)), alt = n => cached('alt' + cur.key + n, () => Api.seasonAlt(cur.year, cur.name, n));
+  const draw = (r, more) => { r.list.forEach(x => { if (!ids.has(x.id)) { ids.add(x.id); got.push(x); } }); $('#season').innerHTML = got.length ? h`${(all ? got : got.slice(0, 25)).map(x => x.mal ? seasonTile(x) : startTile(x))}${more ? h`<p class="dim">Loading more…</p>` : ''}`.s : '<p class="dim">Nothing is listed for this season yet.</p>'; };
+  const mal = n => cached('season' + cur.key + n, () => n === 1 ? firstPage(cur) : Api.season(cur.year, cur.name, n)), alt = () => cached('alt' + cur.key, () => firstPage(cur, false, true));
   let page = mal;
   try {
     for (let n = 1; n <= 12; n++) {
       let r; if (n === 1 && Api.seasonAlt && Api.hasMovies()) { // two seconds for MyAnimeList, then TMDB steps in
         const own = mal(1).catch(() => null); r = await Promise.race([own, new Promise(ok => setTimeout(ok, 2000))]);
-        if (!r) { const b = alt(1).catch(() => null); r = await b; if (r && r.list.length) page = alt; else r = await mal(1); }
+        if (!r) { const b = alt(1).catch(() => null); r = await b; if (!r || !r.list.length) r = await mal(1); else page = alt; }
       } else r = await page(n);
       if (!live()) return; draw(r, all && r.more); if (!all || !r.more) break;
     }
@@ -223,10 +225,10 @@ async function fillSeason() {
   } catch (e) { if (live()) { const old = $('#season').querySelector('p'); if (got.length) { if (old) old.textContent = 'The rest could not be loaded. Try again in a minute.'; } else $('#season').innerHTML = '<p class="dim">This season could not be loaded.</p><button class="btn soft" data-do="pickseason" data-v="' + cur.key + '">Try again</button>'; } }
 }
 // The start of each season is kept for a day, and the other seasons are fetched ahead, so switching is instant.
-const seasonKey = x => 'reelmark-season-' + x.key, savedSeason = x => { try { const v = JSON.parse(localStorage.getItem(seasonKey(x))); return v && now() - v.t < DAY ? v.r : null; } catch (e) { return null; } };
-async function firstPage(x, quiet) { const old = savedSeason(x); if (old) return old; const r = await Api.season(x.year, x.name, 1, quiet); if (r.list.length && !DEMO) try { localStorage.setItem(seasonKey(x), JSON.stringify({ t: now(), r })); } catch (e) { } return r; }
+const seasonKey = (x, alt) => 'reelmark-season-' + x.key + (alt ? '-tmdb' : ''), savedSeason = (x, alt) => { try { const v = JSON.parse(localStorage.getItem(seasonKey(x, alt))); return v && now() - v.t < DAY ? v.r : null; } catch (e) { return null; } };
+async function firstPage(x, quiet, alt) { const old = savedSeason(x, alt); if (old) return old; const r = await (alt ? Api.seasonAlt(x.year, x.name) : Api.season(x.year, x.name, 1, quiet)); if (r.list.length && !DEMO) try { localStorage.setItem(seasonKey(x, alt), JSON.stringify({ t: now(), r })); } catch (e) { } return r; }
 let ahead = false;
-async function nearSeasons() { if (ahead || DEMO) return; ahead = true; const l = animeSeasons(now()); try { Object.keys(localStorage).filter(k => k.startsWith('reelmark-season-') && !l.some(x => seasonKey(x) === k)).forEach(k => localStorage.removeItem(k)); for (const x of l) await firstPage(x, true); } catch (e) { } ahead = false; }
+async function nearSeasons() { if (ahead || DEMO) return; ahead = true; const l = animeSeasons(now()); try { Object.keys(localStorage).filter(k => k.startsWith('reelmark-season-') && !l.some(x => k.startsWith(seasonKey(x)))).forEach(k => localStorage.removeItem(k)); for (const x of l) await firstPage(x, true); } catch (e) { } ahead = false; }
 function fillNew() { const soon = !!ui.soon; fill('#newnext', () => cached('new' + soon, () => Api.newNext(soon)).then(l => soon === !!ui.soon ? l : cached('new' + !soon, () => Api.newNext(!soon))).then(kindOnly), x => { keep(x); return tile(owned(x) || x, x.premiered ? monthDay(x.premiered + 'T12:00') + ' · ' + (isMovie(x) ? 'Movie release' : 'Series premiere') : null); }); }
 function chartQuery() { const c = ui.charts, days = { week: 7, month: 30, year: 0 }[c.span], q = { kind: c.kind, sort: c.sort, genre: c.genre, year: c.year, page: c.page || 1 }; if (!c.year && c.span !== 'all') { q.from = days ? localDay(now() - days * DAY) : new Date().getFullYear() + '-01-01'; q.to = localDay(now()); } return q; }
 const owned = x => mine(x.id) || Object.values(S.items).find(i => i.list && !isMovie(i) && x.id[0] === 'x' && i.ids.tmdb === x.ids.tmdb);

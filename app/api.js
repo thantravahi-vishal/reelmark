@@ -180,10 +180,17 @@ const RealApi = (() => {
     const r = await (quiet ? jkQuiet : jk)('/seasons/' + year + '/' + name + '?sfw=true&page=' + (page || 1)); if (!r) return { list: [], more: false };
     return { more: !!(r.pagination && r.pagination.has_next_page), list: r.data.filter(a => !['Music', 'PV', 'CM'].includes(a.type)).sort((a, b) => (b.members || 0) - (a.members || 0)).map(a => ({ ...malItem(a), year: a.year || year })) };
   }
-  // The same season from TMDB, for when MyAnimeList is slow or down: every anime with an episode in those three months.
-  async function seasonAlt(year, name, page) {
-    const m = ['winter', 'spring', 'summer', 'fall'].indexOf(name) * 3, r = await td('/discover/tv', { with_original_language: 'ja', with_genres: 16, 'air_date.gte': localDay(new Date(year, m, 1)), 'air_date.lte': localDay(new Date(year, m + 3, 0)), sort_by: 'popularity.desc', page: page || 1 });
-    return { more: r.page < Math.min(r.total_pages, 6), list: r.results.map(fromTdTv).filter(x => x.kind === 'anime') };
+  /* The same season from TMDB, for when MyAnimeList is slow or down. Having an episode in those months is not enough (Doraemon always has one):
+     the show, or one of its seasons, must have started then. A start in the last two weeks of a quarter counts for the next one. */
+  async function seasonAlt(year, name) {
+    const m = ['winter', 'spring', 'summer', 'fall'].indexOf(name) * 3, from = localDay(new Date(year, m, -13)), to = localDay(new Date(year, m + 3, -14)), base = { with_original_language: 'ja', with_genres: 16, sort_by: 'popularity.desc' };
+    const list = q => td('/discover/tv', { ...base, ...q }).then(r => r.results), found = await Promise.all([1, 2, 3].map(page => list({ 'first_air_date.gte': from, 'first_air_date.lte': to, page })).concat([1, 2, 3, 4].map(page => list({ 'air_date.gte': from, 'air_date.lte': to, page }))));
+    const all = [...new Map([].concat(...found).map(t => [t.id, t])).values()].filter(t => fromTdTv(t).kind === 'anime'), within = d => !!d && d >= from && d <= to;
+    const rows = await Promise.all(all.map(async t => {
+      const x = { ...fromTdTv(t), summary: '', pop: t.popularity || 0 }; if (within(t.first_air_date)) return { ...x, began: t.first_air_date, part: '' };
+      try { const s = ((await td('/tv/' + t.id)).seasons || []).filter(s => s.season_number > 0 && within(s.air_date)).pop(); return s ? { ...x, began: s.air_date, part: s.name || 'Season ' + s.season_number, cover: s.poster_path ? TMDB_IMG + s.poster_path : '' } : null; } catch (e) { return null; }
+    }));
+    return { more: false, list: rows.filter(Boolean).sort((a, b) => b.pop - a.pop) };
   }
   const trending = async () => (await td('/trending/all/week')).results.filter(x => x.media_type === 'movie' || x.media_type === 'tv').map(x => ({ ...(x.media_type === 'movie' ? fromMovie(x) : fromTdTv(x)), wide: x.backdrop_path ? TMDB_IMG.replace(/w\d+$/, 'w780') + x.backdrop_path : '' }));
   // Films and new series that came out in the last month, or come in the next two.
