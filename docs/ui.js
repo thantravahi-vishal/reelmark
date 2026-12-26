@@ -1,7 +1,7 @@
 /* Reelmark screens. Text from outside always goes through esc() (the h`` template does it) before it reaches the page. */
 var local = {}; // stays on this phone: keys and helper address
 const Api = window.DemoApi || RealApi, DEMO = !!window.DemoApi, $ = s => document.querySelector(s), now = () => Date.now();
-let S = newState(), ui = { dkind: '', kind: 'anime', status: 'watching', sort: 'updated', month: 0, day: '', find: '', fkind: '', shown: 60, edit: false, picked: new Set(), charts: { kind: 'anime', sort: 'popular', span: 'year', genre: '', year: '' }, period: 'year', pshift: 0 };
+let S = newState(), ui = { dkind: '', kind: 'anime', status: 'watching', sort: 'updated', month: 0, day: '', find: '', fkind: '', shown: 60, edit: false, picked: new Set(), period: 'year', pshift: 0 };
 const temp = {}; // titles looked at but not added yet
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -183,19 +183,17 @@ const line = (it, sub, end) => h`<a class="line" href="#t-${it.id}">${poster(it)
 
 /* ---------- discover ---------- */
 function viewDiscover() {
-  const c = ui.charts, y = new Date().getFullYear();
   const k = ui.dkind, on = x => !k || k === x;
   return h`<div id="aura" aria-hidden="true"></div><div class="seg kinds">${[['', 'All'], ...Object.entries(KINDS)].map(([v, l]) => h`<button data-do="dkind" data-v="${v}" aria-pressed="${String(v === k)}">${l}</button>`)}</div>
   <div id="hero"><div class="slides"><div class="slide"></div></div></div>
   ${on('anime') ? seasonRow() : ''}
   ${PICKS.filter(x => on(x[0])).map(([k, name]) => row(name + ' for you', 'pick-' + k, pickCards(k)))}
-  <div class="head"><h2>New & next</h2><button class="see" data-do="gocharts" data-sort="new">See all</button></div><div class="seg">${[['', 'Released'], ['1', 'Coming soon']].map(([v, l]) => h`<button data-do="soon" data-v="${v}" aria-pressed="${String(v === (ui.soon || ''))}">${l}</button>`)}</div><div id="newnext" class="shelf"><p class="dim">Loading…</p></div>
-  ${row('Trending · this week', 'trending', h`<p class="dim">Loading…</p>`, h`<button class="see" data-do="gocharts" data-sort="popular">See all</button>`)}
+  ${bestBox()}
+
+  ${row('Trending · this week', 'trending', h`<p class="dim">Loading…</p>`, h`<button class="see" data-do="gobest" data-v="top">See all</button>`)}
   ${on('movie') ? [row('In theatres', 'theatres', h`<p class="dim">Loading…</p>`), row('New movies on streaming', 'ott', h`<p class="dim">Loading…</p>`)] : ''}
   ${k === 'movie' ? '' : row('New on TV today', 'today', h`<p class="dim">Loading…</p>`)}
-  <h2 id="best">Best and new</h2>${chips('charts.kind', Object.entries(KINDS), c.kind)}${chips('charts.span', [['week', 'This week'], ['month', 'This month'], ['year', 'This year'], ['all', 'All time']], c.span)}
-  <div class="row" style="margin:6px 0 16px;flex-wrap:nowrap">${select('c-sort', [['popular', 'Most watched'], ['rating', 'Best rated'], ['new', 'Newest']], c.sort, 'data-set="charts.sort" aria-label="Sort"')}${select('c-genre', [['', 'All genres'], ...Api.genres.map(g => [g, g])], c.genre, 'data-set="charts.genre" aria-label="Genre"')}${select('c-year', [['', 'Any year'], ...Array.from({ length: y - 1949 }, (_, i) => [y - i, y - i])], c.year, 'data-set="charts.year" aria-label="Year"')}</div>
-  <div id="charts" class="grid"><p class="dim">Loading…</p></div><div style="text-align:center;margin-top:16px"><button class="btn soft" data-do="morecharts">Show more</button></div>`;
+`;
 }
 function viewSearch() {
   return h`<form class="searchbar" data-form="search"><input id="q" type="search" enterkeyhint="search" placeholder="Title, or a link you copied" value="${ui.find}" aria-label="Search" autocomplete="off"><button type="button" class="btn soft" data-do="paste" aria-label="Paste and search">${icon('paste')}</button></form>
@@ -248,8 +246,8 @@ async function nearSeasons() {
   for (const x of l) if (!(savedSeason(x) || {}).fresh) try { await firstPage(x, true, backup); } catch (e) { }
   ahead = false;
 }
-function fillNew() { const soon = !!ui.soon; fill('#newnext', () => cached('new' + soon, () => Api.newNext(soon)).then(l => soon === !!ui.soon ? l : cached('new' + !soon, () => Api.newNext(!soon))).then(kindOnly), x => { keep(x); return tile(owned(x) || x, x.premiered ? monthDay(x.premiered + 'T12:00') + ' · ' + (isMovie(x) ? 'Movie release' : 'Series premiere') : null); }); }
-function chartQuery() { const c = ui.charts, days = { week: 7, month: 30, year: 0 }[c.span], q = { kind: c.kind, sort: c.sort, genre: c.genre, year: c.year, page: c.page || 1 }; if (!c.year && c.span !== 'all') { q.from = days ? localDay(now() - days * DAY) : new Date().getFullYear() + '-01-01'; q.to = localDay(now()); } return q; }
+
+
 /* Is this title from TMDB one of yours? TVmaze and TMDB number shows differently, and the link between the two is only known once a title
    has been opened, so names count too: the same name, not a film, and a first year at most one apart. */
 let nameBook = null;
@@ -259,7 +257,7 @@ function byName(x) {
   for (const t of names) for (const id of nameBook.m.get(t) || []) { const i = S.items[id]; if (i && i.list && !(i.ids.tmdb && x.ids.tmdb && i.ids.tmdb !== x.ids.tmdb) && (!i.year || !year || Math.abs(i.year - year) <= 1)) return i; }
 }
 const owned = x => mine(x.id) || (x.id[0] !== 'x' ? undefined : Object.values(S.items).find(i => i.list && !isMovie(i) && i.ids.tmdb && i.ids.tmdb === x.ids.tmdb) || byName(x));
-const chartCard = x => { const m = owned(x); return tile(m || x, null, m ? { label: STATUS[m.list] } : {}); };
+
 const recCard = r => h`<div>${tile(r, r.why.length ? 'Like ' + r.why[0] : null)}<button class="chip" style="margin-top:6px;width:100%;padding:0 4px;font-size:13px" data-do="skip" data-id="${r.id}">Not for me</button></div>`;
 let searchN = 0;
 async function runSearch() {
@@ -291,6 +289,7 @@ const keep = x => { if (!S.items[x.id]) temp[x.id] = temp[x.id] || x; return x; 
 const kindOnly = l => ui.dkind ? l.filter(x => x.kind === ui.dkind) : l;
 async function fillHero() {
   const k = ui.dkind; let l; try { l = kindOnly(await cached('trending', Api.trending)).filter(x => x.wide || x.img || DEMO).slice(0, 6); } catch (e) { l = []; }
+  if (k && l.length < 4) try { const day = n => localDay(now() - n * DAY), q = { kind: k, sort: 'popular', from: day(150), to: day(0) }, had = new Set(l.map(x => x.id)); l = [...l, ...(await cached('hero' + k, () => Api.browse(q))).filter(x => !had.has(x.id) && (x.wide || x.img || DEMO))].slice(0, 6); } catch (e) { } // some weeks no anime is among the trending titles, and the page must not lose its picture and light
   const el = $('#hero'); if (!el || ui.dkind !== k) return; if (!l.length) { el.remove(); return; } l.forEach(keep);
   const art = x => poster({ ...x, img: x.wide || x.img });
   const light = x => { const a = $('#aura'), s = document.createElement('span'); if (!a) return; s.className = 'glow'; s.innerHTML = art(x).s; a.append(s); requestAnimationFrame(() => requestAnimationFrame(() => s.classList.add('on'))); while (a.children.length > 2) a.firstChild.remove(); };
@@ -564,8 +563,8 @@ function render() {
   if ($('#pick-anime')) loadPicks();
   if (x === 'search' && ui.find) runSearch();
   if (x === 'discover') {
-    const face1 = x => { keep(x); return tile(owned(x) || x); }; fillHero(); if ($('#season')) fillSeason(); fillNew();
-    fill('#trending', () => cached('trending', Api.trending).then(l => animeFirst(kindOnly(l))), face1); fill('#theatres', () => cached('theatres', Api.theatres), face1); fill('#ott', () => cached('ott' + watchIn(), () => Api.ott(watchIn())), face1); fill('#today', () => cached('today', Api.today).then(l => animeFirst(kindOnly(l))), x => { keep(x); return tile(owned(x) || x, x.airs ? fmtTime(x.airs) + (x.network ? ', ' + x.network : '') : null, { label: x.ep || '' }); }); ui.charts.page = 1; fill('#charts', () => Api.browse(chartQuery()), r => { keep(r); return chartCard(r); }); }
+    const face1 = x => { keep(x); return tile(owned(x) || x); }; fillHero(); if ($('#season')) fillSeason(); fillBest();
+    fill('#trending', () => cached('trending', Api.trending).then(l => animeFirst(kindOnly(l))), face1); fill('#theatres', () => cached('theatres', Api.theatres), face1); fill('#ott', () => cached('ott' + watchIn(), () => Api.ott(watchIn())), face1); fill('#today', () => cached('today', Api.today).then(l => animeFirst(kindOnly(l))), x => { keep(x); return tile(owned(x) || x, x.airs ? fmtTime(x.airs) + (x.network ? ', ' + x.network : '') : null, { label: x.ep || '' }); }); }
 }
 const memo = {}; const cached = (k, f) => memo[k] && memo[k].t > now() - 18e5 ? memo[k].p : (memo[k] = { t: now(), p: f().catch(e => { delete memo[k]; throw e; }) }).p;
 addEventListener('hashchange', () => { trail++; takeLink(); if ($('#dlg').open) $('#dlg').close(); if (location.hash !== '#search' || route !== 'search') render(); if (location.hash === '#search') autoPaste(); });
@@ -766,10 +765,10 @@ const DO = {
     finally { el.disabled = false; }
   },
   fab() { if (document.body.classList.contains('far')) return scrollTo({ top: 0, behavior: 'smooth' }); if (route !== 'search') { location.hash = '#search'; render(); } $('#q').focus(); },
-  dkind(d) { ui.dkind = d.v; if (d.v) ui.charts.kind = d.v; render(); },
+  dkind(d) { ui.dkind = d.v; render(); },
   golist(d) { ui.kind = d.kind; ui.status = d.v; location.hash = '#lists'; },
-  soon(d, el) { ui.soon = d.v; el.parentNode.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === el)); fillNew(); },
-  gocharts(d) { Object.assign(ui.charts, { sort: d.sort, span: d.sort === 'new' ? 'month' : 'week', genre: '', year: '' }); render(); $('#best').scrollIntoView({ block: 'start' }); },
+
+
   skip(d) { S.skipped[d.id] = 1; save(); render(); },
   tolist(d) { const ls = Object.values(S.lists).filter(l => !l.auto); dialog(h`<h2>Add to a list</h2>${ls.map(l => h`<label class="tick"><input type="checkbox" data-inlist="${l.id}" data-id="${d.id}" ${raw((l.items || []).includes(d.id) ? 'checked' : '')}>${l.name}</label>`)}${ls.length ? '' : h`<p>You have no lists yet.</p>`}<div class="row end"><button class="btn soft" data-do="newlist">New list</button><button class="btn" data-do="close">Done</button></div>`); },
   newlist() { listDialog({}); }, editlist(d) { listDialog(S.lists[d.id]); },
@@ -789,7 +788,7 @@ const DO = {
   month(d) { ui.month += +d.v; ui.day = ''; render(); }, day(d) { ui.day = ui.day === d.v ? '' : d.v; render(); }, shift(d) { ui.pshift += +d.v; render(); },
   more() { ui.shown += 60; render(); }, edit() { ui.edit = !ui.edit; ui.picked.clear(); render(); },
   pickall() { const boxes = [...document.querySelectorAll('[data-pick]')], all = boxes.every(b => b.checked); boxes.forEach(b => { b.checked = !all; all ? ui.picked.delete(b.dataset.pick) : ui.picked.add(b.dataset.pick); }); },
-  async morecharts(d, el) { el.disabled = true; ui.charts.page++; try { const r = await Api.browse(chartQuery()); r.forEach(keep); $('#charts').insertAdjacentHTML('beforeend', r.map(x => chartCard(x).s).join('')); el.disabled = !r.length; if (!r.length) el.textContent = 'That is all'; } catch (e) { toast(e.message); el.disabled = false; } },
+
   paste() { autoPaste(true); }, clearfind() { ui.find = ''; render(); }, retry() { render(); }, reload(d) { delete temp[d.id]; render(); },
   undo() { const f = undoFn; $('#toast').classList.remove('on'); undoFn = null; if (f) f(); }, close() { $('#dlg').close(); }, yes() { return ask.fn && ask.fn(); },
   async pushon() {

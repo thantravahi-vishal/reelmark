@@ -187,13 +187,14 @@ const RealApi = (() => {
   // f: {kind, genre, year, sort: 'popular'|'rating'|'new', from, to, page}
   async function browse(f) {
     const movie = f.kind === 'movie', d = movie ? 'primary_release_date' : 'first_air_date', g = Object.keys(GENRES).filter(k => GENRES[k] === f.genre && (movie ? k < 10759 || k === '10770' : true));
-    const q = { page: f.page || 1, sort_by: { rating: 'vote_average.desc', new: d + '.desc' }[f.sort] || 'popularity.desc', 'vote_count.gte': f.sort === 'rating' ? 100 : f.sort === 'new' ? 3 : 0 };
+    const q = { page: f.page || 1, sort_by: { rating: 'vote_average.desc', new: d + '.desc' }[f.sort] || 'popularity.desc', 'vote_count.gte': f.votes || (f.sort === 'rating' ? 100 : f.sort === 'new' ? 3 : 0) }; if (!movie) q.without_genres = '10763,10767'; // no news or talk shows
     if (f.kind === 'anime') { q.with_original_language = 'ja'; q.with_genres = '16' + (g.length && f.genre !== 'Animation' ? ',' + (g.find(x => x >= 10759) || g[0]) : ''); }
     else if (g.length) q.with_genres = g.join('|');
+    if (f.lang && f.kind !== 'anime') q.with_original_language = f.lang;
     if (f.year) { q[d + '.gte'] = f.year + '-01-01'; q[d + '.lte'] = f.year + '-12-31'; }
     if (f.from) q[d + '.gte'] = f.from;
     if (f.to || f.sort === 'new') q[d + '.lte'] = f.to || localDay(Date.now());
-    const r = await td('/discover/' + (movie ? 'movie' : 'tv'), q); return r.results.map(movie ? fromMovie : fromTdTv);
+    const r = await td('/discover/' + (movie ? 'movie' : 'tv'), q); return Object.assign(r.results.map(x => ({ ...(movie ? fromMovie(x) : fromTdTv(x)), wide: x.backdrop_path ? TMDB_IMG.replace(/w\d+$/, 'w780') + x.backdrop_path : '' })).filter(x => x.kind === f.kind), { more: (r.page || 1) < (r.total_pages || 1) });
   }
   async function today() {
     const c = (local.country || 'US'), [a, b] = await Promise.all([tm('/schedule?country=' + c + '&date=' + localDay(Date.now())), tm('/schedule/web?date=' + localDay(Date.now()))]), seen = {};
@@ -227,11 +228,6 @@ const RealApi = (() => {
     return { more: false, missed, list: result() };
   }
   const trending = async () => (await td('/trending/all/week')).results.filter(x => x.media_type === 'movie' || x.media_type === 'tv').map(x => ({ ...(x.media_type === 'movie' ? fromMovie(x) : fromTdTv(x)), wide: x.backdrop_path ? TMDB_IMG.replace(/w\d+$/, 'w780') + x.backdrop_path : '' }));
-  // Films and new series that came out in the last month, or come in the next two.
-  async function newNext(soon) {
-    const d = n => localDay(Date.now() + n * 864e5), from = soon ? d(1) : d(-30), to = soon ? d(60) : d(0), all = await Promise.all(['anime', 'movie', 'tv'].map(kind => browse({ kind, sort: 'popular', from, to }).then(l => l.filter(x => x.kind === kind && x.img).slice(0, 8))));
-    return [].concat(...all);
-  }
   const theatres = async () => (await td('/movie/now_playing', { region: local.country || 'US' })).results.map(fromMovie);
   // Answers one question from the background check in sweep.js: null means not found, undefined means it failed.
   async function ask(q) {
@@ -244,7 +240,7 @@ const RealApi = (() => {
   // Which season of which show each anime entry is. Read only while importing from Simkl; about 3.5 MB.
   const animeMap = async () => { const r = await fetch('https://raw.githubusercontent.com/Anime-Lists/anime-lists/master/anime-list-master.xml'); if (!r.ok) throw new Error('The anime season list did not answer.'); return r.text(); };
   const checkKey = async () => { await td('/configuration'); return true; };
-  return { get, search, find, fromUrl, animeTitles, recs, browse, today, theatres, ott, trending, newNext, season, seasonAlt, ask, watch, more, score, episodes, story, animeMap, checkKey, hasMovies: () => !!key(), genres: [...new Set(Object.values(GENRES))].sort() };
+  return { get, search, find, fromUrl, animeTitles, recs, browse, today, theatres, ott, trending, season, seasonAlt, ask, watch, more, score, episodes, story, animeMap, checkKey, hasMovies: () => !!key(), genres: [...new Set(Object.values(GENRES))].sort() };
 })();
 
 if (typeof module !== 'undefined') module.exports = { RealApi, joinFound, nameScore };

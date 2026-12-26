@@ -45,6 +45,48 @@ function worthList(note) {
 }
 function viewServices() { if (!Api.hasMovies()) return keyCard(); setTimeout(checkServices); return h`<p class="dim">Which streaming service has the most of what you watch and plan to watch in ${(COUNTRIES.find(x => x[0] === watchIn()) || ['', watchIn()])[1]}.</p><div id="worth">${worthList('Checking your titles…')}</div>`; }
 
+/* ---------- best and new: one line of choices, everything else behind Filter ---------- */
+const LANGS = [['te', 'Telugu'], ['hi', 'Hindi'], ['ta', 'Tamil'], ['ml', 'Malayalam'], ['kn', 'Kannada'], ['en', 'English'], ['ko', 'Korean'], ['ja', 'Japanese'], ['bn', 'Bengali'], ['mr', 'Marathi'], ['pa', 'Punjabi'], ['zh', 'Chinese'], ['es', 'Spanish'], ['fr', 'French']], WHEN = [['soon', 'Upcoming'], ['new', 'New'], ['top', 'Best']];
+ICON.filter = 'M4 7h9M17 7h3M4 17h3M11 17h9M15 9.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM9 19.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z';
+const best = () => ui.best = ui.best || { when: 'soon', lang: local.bestLang || '', genre: '', year: '', by: 'rating', page: 1 }, langOn = () => ui.dkind === 'anime' ? '' : best().lang;
+const bestKinds = () => ui.dkind ? [ui.dkind] : ['anime', 'movie', 'tv'].filter(k => k !== 'anime' || !langOn() || langOn() === 'ja');
+function bestAsk(kind, page) {
+  const b = best(), day = n => localDay(now() + n * DAY), q = { kind, page, genre: b.genre, lang: langOn(), sort: 'popular' };
+  if (b.when === 'soon') return { ...q, from: day(1), to: day(400) }; if (b.when === 'new') return { ...q, from: day(-60), to: day(0) };
+  return { ...q, sort: b.by, year: b.year, to: b.year ? '' : day(0), votes: b.by === 'rating' ? (langOn() && langOn() !== 'en' ? 20 : 200) / (b.year ? 4 : 1) : 0 };
+}
+/* New anime comes from TMDB. New seasons of older anime are not new shows there, so the ones starting next season are added from the season row. */
+function nextSeasons() {
+  const x = savedSeason(animeSeasons(now())[1]), day = localDay(now()); if (!x || best().genre) return [];
+  return x.r.list.map(a => a.mal ? a : { ...a, premiered: a.began, img: a.cover || a.img }).filter(a => a.kind === 'anime' && (a.mal ? a.waiting : a.began > day)).slice(0, 16);
+}
+async function bestList(page) {
+  const b = best(), lists = await Promise.all(bestKinds().map(async kind => { const q = bestAsk(kind, page), l = await cached('best' + JSON.stringify(q), () => Api.browse(q)); if (kind !== 'anime' || b.when !== 'soon' || page > 1) return l;
+    const base = t => plainTitle(seasonOf(t).base), have = new Set(l.map(x => base(x.title))); return Object.assign([...l, ...nextSeasons().filter(x => !have.has(base(x.title)))].sort((a, c) => (a.premiered || '9') < (c.premiered || '9') ? -1 : 1), { more: l.more }); }));
+  return { list: lists.flat().filter(x => x.img || DEMO), lists, more: lists.some(l => l.more) };
+}
+function bestTile(x) {
+  if (x.mal) return seasonTile(x); keep(x); const m = owned(x), b = best(), year = (x.premiered || '').slice(0, 4), date = b.when === 'top' || !x.premiered ? x.year || '' : monthDay(x.premiered + 'T12:00') + (year !== String(new Date().getFullYear()) ? ', ' + year : '');
+  return tile(m || x, [x.part || '', date, ui.dkind ? '' : isMovie(x) ? 'Movie' : KINDS[x.kind]].filter(Boolean).join(' · '), { label: m ? STATUS[m.list] : '' });
+}
+function bestChosen() { const b = best(); return [(LANGS.find(l => l[0] === langOn()) || [])[1], b.genre, b.when === 'top' && b.year, b.when === 'top' && b.by === 'popular' && 'Most watched'].filter(Boolean); }
+const bestLine = () => { const on = bestChosen(); return h`<div class="bline"><div class="seg">${WHEN.map(([v, l]) => h`<button data-do="bestwhen" data-v="${v}" aria-pressed="${v === best().when}">${l}</button>`)}</div><button class="tool filt" data-do="bestfilter" aria-label="Filter" aria-pressed="${on.length > 0}">${icon('filter')}</button></div>${on.length ? h`<p class="chosen">${on.join(' · ')} <button class="inl" data-do="bestclear">Clear</button></p>` : ''}`; };
+const bestBox = () => h`<div class="head"><h2>Best and new</h2><button class="see" data-do="gobest">See all</button></div><div id="bline">${bestLine()}</div><div id="best" class="shelf"><p class="dim">Loading…</p></div>`;
+const viewBest = () => { best().page = 1; setTimeout(fillBest); return h`<div id="bline">${bestLine()}</div><div id="best" class="grid"><p class="dim">Loading…</p></div><p class="morebtn"><button class="btn soft" data-do="morebest" hidden>Show more</button></p>`; };
+async function fillBest(add) {
+  const el = $('#best'), key = () => JSON.stringify([best(), ui.dkind, route]), was = key(); if (!el) return; const shelf = el.className === 'shelf', more = $('[data-do=morebest]');
+  try {
+    const r = await bestList(best().page); if (key() !== was || !$('#best')) return; const l = shelf ? ui.dkind ? r.list.slice(0, 20) : r.lists.flatMap(l => l.filter(x => x.img || DEMO).slice(0, 8)) : r.list, html = h`${l.map(bestTile)}`.s;
+    if (add) $('#best').insertAdjacentHTML('beforeend', html); else $('#best').innerHTML = html || '<p class="dim">Nothing is listed for this choice.</p>'; if (more) more.hidden = !r.more;
+  } catch (e) { if (key() !== was || !$('#best')) return; if (add) { best().page--; toast(e.message); } else $('#best').innerHTML = e.needKey ? '<p class="dim">This needs your free TMDB key. <a href="#setup">Add it in Setup</a>.</p>' : h`<p class="dim">${e.message}</p>`.s; }
+}
+function bestAgain() { best().page = 1; $('#bline').innerHTML = put(bestLine()); const e = $('#best'); e.scrollLeft = 0; e.innerHTML = '<p class="dim">Loading…</p>'; const m = $('[data-do=morebest]'); if (m) m.hidden = true; fillBest(); }
+function bestSheet() {
+  const b = best(), y = new Date().getFullYear(), set = (k, name, opts, cur) => h`<h4>${name}</h4><div class="wrapc">${opts.map(([v, l]) => h`<button class="chip" data-do="bestset" data-k="${k}" data-v="${v}" aria-pressed="${String(v) === String(cur)}">${l}</button>`)}</div>`, at = $('#dlg').open ? $('#dlg').scrollTop : 0;
+  dialog(h`<div class="split"><h2>Filter</h2><button class="btn" data-do="close">Done</button></div>${route === 'best' ? set('kind', 'Show', [['', 'All'], ...Object.entries(KINDS)], ui.dkind) : ''}${ui.dkind === 'anime' ? '' : set('lang', 'Language', [['', 'Any'], ...LANGS], b.lang)}${b.when === 'top' ? h`${set('by', 'Order', [['rating', 'Best rated'], ['popular', 'Most watched']], b.by)}<h4>Year</h4>${select('b-year', [['', 'Any year'], ...Array.from({ length: y - 1949 }, (_, i) => [y - i, y - i])], b.year, 'data-byear="1"')}` : ''}${set('genre', 'Genre', [['', 'Any'], ...Api.genres.map(g => [g, g])], b.genre)}`); $('#dlg').scrollTop = at;
+}
+document.addEventListener('change', e => { if (e.target.dataset.byear) { best().year = e.target.value; bestAgain(); } });
+
 /* ---------- watch together ---------- */
 let room = null, roomErr = '', roomBusy = false, votes = [], lastVote = null; const voted = new Set();
 const roomCall = v => DEMO ? Api.together(v) : helper('together', { votes: v });
@@ -116,8 +158,11 @@ function phraseSteps(kind) {
 }
 const helpPanel = () => h`<div class="panel" id="siri"><h3>Widget and Siri</h3>${DEMO ? h`<p class="dim">This works in the real app, not in this preview.</p>` : !local.helper ? h`<p class="dim">Log in first.</p>` : h`<details><summary>Watch next on your Home Screen</summary><ol class="steps"><li>Under Watch history below, tap Copy my script and paste it over your Reelmark script in Scriptable.</li><li>Press and hold the Home Screen, tap Edit, Add Widget, Scriptable, and pick the medium or large size.</li><li>Press and hold the new widget, tap Edit Widget. Script: <b>Reelmark</b>. When Interacting: <b>Run Script</b>.</li><li>Tap the tick beside an episode to mark it. Undo appears for ten minutes.</li></ol><p class="dim">iPhone decides when widgets refresh, so it can be up to half an hour behind. The buttons need iOS 17 and Scriptable 1.8 or newer.</p></details><details><summary>Ask Siri</summary>${phraseSteps()}</details>`}</div>`;
 
-Object.assign(VIEWS, { tonight: [viewTonight, 'Tonight', 'home'], together: [viewTogether, 'Together', 'home'], services: [viewServices, 'Subscriptions', 'home'] });
+Object.assign(VIEWS, { tonight: [viewTonight, 'Tonight', 'home'], together: [viewTogether, 'Together', 'home'], services: [viewServices, 'Subscriptions', 'home'], best: [viewBest, 'Best and new', 'discover'] });
 Object.assign(DO, {
+  bestwhen(d) { best().when = d.v; bestAgain(); }, bestfilter() { bestSheet(); }, bestclear() { Object.assign(best(), { lang: ui.dkind === 'anime' ? best().lang : '', genre: '', year: '', by: 'rating' }); local.bestLang = best().lang; saveLocal(); bestAgain(); },
+  bestset(d) { if (d.k === 'kind') ui.dkind = d.v; else best()[d.k] = d.v; if (d.k === 'lang') { local.bestLang = d.v; saveLocal(); } bestAgain(); bestSheet(); },
+  gobest(d) { if (d.v) Object.assign(best(), { when: d.v, by: 'popular', year: new Date().getFullYear() }); location.hash = '#best'; }, async morebest(d, el) { el.disabled = true; best().page++; await fillBest(true); el.disabled = false; },
   another() { ui.tn.n++; render(); }, perday(d) { ui.perDay = d.v; const p = $('#plan'); if (p) p.outerHTML = put(planBox(item(p.dataset))); },
   vote(d) { sendVote(d.v === '1'); }, unvote() { if (!lastVote) return; const id = lastVote; lastVote = null; voted.delete(id); votes.push({ id, v: null }); render(); openRoom(); },
   async twadd(d, el) { el.disabled = true; const i = mine(d.id) || await Api.get(d.id); if (i.list) return el.remove(); change(i, T(i) + ' is in Plan to watch', x => { x.list = 'plan'; }); el.remove(); },
