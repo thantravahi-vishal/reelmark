@@ -258,6 +258,24 @@ function makeListCSV(items, now) {
     return [i.title, i.kind, i.year, STATUS[i.list] || '', i.rating || '', p.seen, p.aired, (i.rewatches || []).filter(r => r.end).length, i.fav ? 'yes' : '', i.memo, d.imdb, d.tvdb, d.tmdb, (i.mal || {})[1]];
   })));
 }
+/* The columns Simkl's own CSV import reads (simkl.com/apps/import/csv). It keeps one last episode per title, so there is one line per title.
+   Simkl lists every anime season separately, as MyAnimeList does, so an anime gets one line per season you have started. */
+function makeSimklCSV(items, now) {
+  const LIST = { watching: 'watching', plan: 'plan to watch', done: 'completed', hold: 'on hold', dropped: 'dropped' }, two = n => String(n).padStart(2, '0');
+  const day = ts => { if (!ts) return ''; const d = new Date(ts); return two(d.getUTCDate()) + '-' + two(d.getUTCMonth() + 1) + '-' + d.getUTCFullYear(); }, rows = [];
+  for (const i of items) {
+    const ids = i.ids || {}, seen = i.seen || {}, film = isMovie(i), keys = Object.keys(seen).filter(k => /^[1-9]\d*x\d+$/.test(k)).map(k => k.split('x').map(Number)).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const row = (o, list, last, ts) => rows.push([film ? 'movie' : i.kind === 'anime' ? 'anime' : 'tv', o.tvdb, o.tmdb, o.imdb, o.mal, o.title || i.title, o.title ? '' : i.year, last, LIST[list] || '', day(ts), i.rating || '', i.memo]);
+    if (i.kind === 'anime') {
+      const mal = i.mal || {}, seasons = [...new Set(keys.map(k => k[0]))]; if (!seasons.length) { row({ mal: mal[1] }, i.list, '', 0); continue; }
+      for (const s of seasons) {
+        const mine = keys.filter(k => k[0] === s), eps = (i.eps || []).filter(e => e.s === s), all = eps.length > 0 && eps.every(e => epKey(e) in seen);
+        row({ mal: mal[s], title: s > 1 ? i.title + ' Season ' + s : '' }, all || i.list === 'done' ? 'done' : i.list, 'S01E' + two(mine[mine.length - 1][1]), Math.max(...mine.map(k => seen[k.join('x')] || 0)));
+      }
+    } else { const l = keys[keys.length - 1]; row({ tvdb: film ? '' : ids.tvdb, tmdb: ids.tmdb, imdb: ids.imdb }, i.list, l ? 'S' + two(l[0]) + 'E' + two(l[1]) : '', film ? seen.m : Math.max(0, ...keys.map(k => seen[k.join('x')] || 0))); }
+  }
+  return csvRows([['Type', 'TVDB_ID', 'TMDB_ID', 'IMDB_ID', 'MAL_ID', 'Title', 'Year', 'LastEpWatched', 'Watchlist', 'WatchedDate', 'Rating', 'Memo']].concat(rows));
+}
 function makeHistoryCSV(state) {
   return csvRows([['Watched at', 'Title', 'Type', 'Year', 'Season', 'Episode', 'Episode name', 'Minutes', 'Rewatch', 'Rating', 'IMDB', 'TVDB', 'TMDB']].concat(events(state).map(e => {
     const k = e.key.split('x'), d = e.it.ids || {}, m = isMovie(e.it);
@@ -413,4 +431,4 @@ function applyScrobble(state, q, ts) {
   return !e ? null : epKey(e) in currentSeen(it) ? it : mark(it, [epKey(e)], ts, Date.now());
 }
 
-if (typeof module !== 'undefined') module.exports = { sharedProfile, PROFILE, STATUS, epName, putBack, joinMarks, allMarks, dueEps, airedEps, activeRewatch, currentSeen, minutesOf, bareTitle, reportedEp, sharedList, shortImg, fullImg, CATALOGUE, epLabel, schedule, progress, newState, nextEp, upcomingEp, progress, mark, unmark, startRewatch, events, stats, mergeStates, schedule, makeICS, makeListCSV, makeHistoryCSV, makeRSS, shareProfile, compareWith, rankRecs, malPlan, malApply, readScrobble, findItem, applyScrobble, matchesRules, listItems, sortItems, animeSeasons, plainTitle, epKey, epTime, isMovie, titleOf, localDay, touch, seedsOf, isCaughtUp, streaks, DAY };
+if (typeof module !== 'undefined') module.exports = { makeSimklCSV, sharedProfile, PROFILE, STATUS, epName, putBack, joinMarks, allMarks, dueEps, airedEps, activeRewatch, currentSeen, minutesOf, bareTitle, reportedEp, sharedList, shortImg, fullImg, CATALOGUE, epLabel, schedule, progress, newState, nextEp, upcomingEp, progress, mark, unmark, startRewatch, events, stats, mergeStates, schedule, makeICS, makeListCSV, makeHistoryCSV, makeRSS, shareProfile, compareWith, rankRecs, malPlan, malApply, readScrobble, findItem, applyScrobble, matchesRules, listItems, sortItems, animeSeasons, plainTitle, epKey, epTime, isMovie, titleOf, localDay, touch, seedsOf, isCaughtUp, streaks, DAY };

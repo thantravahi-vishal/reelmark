@@ -88,3 +88,12 @@ test('search joins English and Japanese names, and finds parts of a name', () =>
   assert.ok(joinFound('attack', 'anime', src).map(x => x.id).join() === 'tv1,ma7'); assert.equal(joinFound('shingeki', '', src)[0].id, 'tv1');
   assert.deepEqual([nameScore('dem sla', ['Demon Slayer']), nameScore('slay', ['Demon Slayer']), nameScore('ayer', ['Demon Slayer']), nameScore('zzz', ['Demon Slayer'])], [3, 3, 2, 0]);
 });
+
+test('the file for Simkl has its columns, one line per title and per anime season', () => {
+  const at = Date.UTC(2026, 11, 5, 20), e = (s, n) => ({ s, n, d: '2026-01-0' + n }), c = core.makeSimklCSV([
+    { id: 'a', kind: 'anime', title: 'Sea Tale', year: 2023, list: 'watching', rating: 9, mal: { 1: 11, 2: 22 }, ids: { tvdb: 5 }, eps: [e(1, 1), e(1, 2), e(2, 1), e(2, 2)], seen: { '1x1': 0, '1x2': at, '2x1': at } },
+    { id: 'b', kind: 'tv', title: 'Salt, and Sand', year: 2020, list: 'done', ids: { tvdb: 7, tmdb: 8, imdb: 'tt9' }, eps: [e(1, 1), e(2, 3)], seen: { '1x1': 0, '2x3': at } },
+    { id: 'c', kind: 'movie', title: 'Kite', year: 2025, list: 'plan', ids: { tmdb: 3 }, seen: {} }, { id: 'd', kind: 'anime', title: 'New One', year: 2026, list: 'plan', mal: { 1: 44 }, ids: {}, eps: [], seen: {} }], NOW).trim().split('\r\n');
+  assert.deepEqual(c, ['Type,TVDB_ID,TMDB_ID,IMDB_ID,MAL_ID,Title,Year,LastEpWatched,Watchlist,WatchedDate,Rating,Memo',
+    'anime,,,,11,Sea Tale,2023,S01E02,completed,05-12-2026,9,', 'anime,,,,22,Sea Tale Season 2,,S01E01,watching,05-12-2026,9,', 'tv,7,8,tt9,,"Salt, and Sand",2020,S02E03,completed,05-12-2026,,', 'movie,,3,,,Kite,2025,,plan to watch,,,', 'anime,,,,44,New One,2026,,plan to watch,,,']);
+});
