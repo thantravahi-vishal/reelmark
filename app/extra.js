@@ -46,13 +46,16 @@ function worthList(note) {
 function viewServices() { if (!Api.hasMovies()) return keyCard(); setTimeout(checkServices); return h`<p class="dim">Which streaming service has the most of what you watch and plan to watch in ${(COUNTRIES.find(x => x[0] === watchIn()) || ['', watchIn()])[1]}.</p><div id="worth">${worthList('Checking your titles…')}</div>`; }
 
 /* ---------- best and new: one line of choices, everything else behind Filter ---------- */
-const LANGS = [['te', 'Telugu'], ['hi', 'Hindi'], ['ta', 'Tamil'], ['ml', 'Malayalam'], ['kn', 'Kannada'], ['en', 'English'], ['ko', 'Korean'], ['ja', 'Japanese'], ['bn', 'Bengali'], ['mr', 'Marathi'], ['pa', 'Punjabi'], ['zh', 'Chinese'], ['es', 'Spanish'], ['fr', 'French']], WHEN = [['soon', 'Upcoming'], ['new', 'New'], ['top', 'Best']];
+const LANGS = [['te', 'Telugu'], ['hi', 'Hindi'], ['ta', 'Tamil'], ['ml', 'Malayalam'], ['kn', 'Kannada'], ['en', 'English'], ['ko', 'Korean'], ['ja', 'Japanese'], ['bn', 'Bengali'], ['mr', 'Marathi'], ['pa', 'Punjabi'], ['zh', 'Chinese'], ['es', 'Spanish'], ['fr', 'French']], WHEN = [['soon', 'Upcoming'], ['new', 'New'], ['ott', 'Now on OTT'], ['top', 'Best']];
 ICON.filter = 'M4 7h9M17 7h3M4 17h3M11 17h9M15 9.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM9 19.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z';
 const best = () => ui.best = ui.best || { when: 'soon', lang: local.bestLang || '', genre: '', year: '', by: 'rating', page: 1 }, langOn = () => ui.dkind === 'anime' ? '' : best().lang;
-const bestKinds = () => ui.dkind ? [ui.dkind] : ['anime', 'movie', 'tv'].filter(k => k !== 'anime' || !langOn() || langOn() === 'ja');
+// Series do not run in theatres, so that choice is not there on the TV tab.
+const bestWhen = () => best().when === 'ott' && ui.dkind === 'tv' ? 'soon' : best().when;
+const bestKinds = () => bestWhen() === 'ott' ? [ui.dkind || 'movie'] : ui.dkind ? [ui.dkind] : ['anime', 'movie', 'tv'].filter(k => k !== 'anime' || !langOn() || langOn() === 'ja');
 function bestAsk(kind, page) {
   const b = best(), day = n => localDay(now() + n * DAY), q = { kind, page, genre: b.genre, lang: langOn(), sort: 'popular' };
-  if (b.when === 'soon') return { ...q, from: day(1), to: day(400) }; if (b.when === 'new') return { ...q, from: day(-60), to: day(0) };
+  if (bestWhen() === 'ott') return { ...q, kind: 'movie', anime: kind === 'anime', ott: watchIn(), from: day(-270), to: day(0) };
+  if (bestWhen() === 'soon') return { ...q, from: day(1), to: day(400) }; if (b.when === 'new') return { ...q, from: day(-60), to: day(0) };
   return { ...q, sort: b.by, year: b.year, to: b.year ? '' : day(0), votes: b.by === 'rating' ? (langOn() && langOn() !== 'en' ? 20 : 200) / (b.year ? 4 : 1) : 0 };
 }
 /* New anime comes from TMDB. New seasons of older anime are not new shows there, so the ones starting next season are added from the season row. */
@@ -61,23 +64,32 @@ function nextSeasons() {
   return x.r.list.map(a => a.mal ? a : { ...a, premiered: a.began, img: a.cover || a.img }).filter(a => a.kind === 'anime' && (a.mal ? a.waiting : a.began > day)).slice(0, 16);
 }
 async function bestList(page) {
-  const b = best(), lists = await Promise.all(bestKinds().map(async kind => { const q = bestAsk(kind, page), l = await cached('best' + JSON.stringify(q), () => Api.browse(q)); if (kind !== 'anime' || b.when !== 'soon' || page > 1) return l;
+  const b = best(), lists = await Promise.all(bestKinds().map(async kind => { const q = bestAsk(kind, page), l = await cached('best' + JSON.stringify(q), () => Api.browse(q)); if (kind !== 'anime' || bestWhen() !== 'soon' || page > 1) return l;
     const base = t => plainTitle(seasonOf(t).base), have = new Set(l.map(x => base(x.title))); return Object.assign([...l, ...nextSeasons().filter(x => !have.has(base(x.title)))].sort((a, c) => (a.premiered || '9') < (c.premiered || '9') ? -1 : 1), { more: l.more }); }));
   return { list: lists.flat().filter(x => x.img || DEMO), lists, more: lists.some(l => l.more) };
 }
+/* Which service each film is on, filled in under the poster as the answers come. */
+const onNow = {};
+async function fillServices(l, from) {
+  const kids = [...$('#best').children].slice(from), c = watchIn();
+  for (let n = 0; n < l.length && kids[n] && kids[n].isConnected; n += 6) await Promise.all(l.slice(n, n + 6).map(async (x, k) => { if (onNow[watchIn() + x.id]) return; try {
+    const r = await Api.watch(x, c, 0), s = [...new Set((r.list || []).filter(p => p.how.some(h => INCLUDED.test(h))).map(p => p.name))]; if (!s.length) return; onNow[watchIn() + x.id] = s.slice(0, 2).join(', ') + (s.length > 2 ? ' +' + (s.length - 2) : '');
+    const e = kids[n + k] && kids[n + k].querySelector(':scope > small'); if (e) e.textContent = onNow[watchIn() + x.id]; } catch (e) { } }));
+}
 function bestTile(x) {
-  if (x.mal) return seasonTile(x); keep(x); const m = owned(x), b = best(), year = (x.premiered || '').slice(0, 4), date = b.when === 'top' || !x.premiered ? x.year || '' : monthDay(x.premiered + 'T12:00') + (year !== String(new Date().getFullYear()) ? ', ' + year : '');
+  if (x.mal) return seasonTile(x); keep(x); if (bestWhen() === 'ott') { const m = owned(x); return tile(m || x, onNow[watchIn() + x.id] || 'Streaming now', { label: m ? STATUS[m.list] : '' }); }
+  const m = owned(x), b = best(), year = (x.premiered || '').slice(0, 4), date = b.when === 'top' || !x.premiered ? x.year || '' : monthDay(x.premiered + 'T12:00') + (year !== String(new Date().getFullYear()) ? ', ' + year : '');
   return tile(m || x, [x.part || '', date, ui.dkind ? '' : isMovie(x) ? 'Movie' : KINDS[x.kind]].filter(Boolean).join(' · '), { label: m ? STATUS[m.list] : '' });
 }
 function bestChosen() { const b = best(); return [(LANGS.find(l => l[0] === langOn()) || [])[1], b.genre, b.when === 'top' && b.year, b.when === 'top' && b.by === 'popular' && 'Most watched'].filter(Boolean); }
-const bestLine = () => { const on = bestChosen(); return h`<div class="bline"><div class="seg">${WHEN.map(([v, l]) => h`<button data-do="bestwhen" data-v="${v}" aria-pressed="${v === best().when}">${l}</button>`)}</div><button class="tool filt" data-do="bestfilter" aria-label="Filter" aria-pressed="${on.length > 0}">${icon('filter')}</button></div>${on.length ? h`<p class="chosen">${on.join(' · ')} <button class="inl" data-do="bestclear">Clear</button></p>` : ''}`; };
+const bestLine = () => { const on = bestChosen(); return h`<div class="bline"><div class="seg">${WHEN.filter(w => w[0] !== 'ott' || ui.dkind !== 'tv').map(([v, l]) => h`<button data-do="bestwhen" data-v="${v}" aria-pressed="${v === bestWhen()}">${l}</button>`)}</div><button class="tool filt" data-do="bestfilter" aria-label="Filter" aria-pressed="${on.length > 0}">${icon('filter')}</button></div>${on.length ? h`<p class="chosen">${on.join(' · ')} <button class="inl" data-do="bestclear">Clear</button></p>` : ''}`; };
 const bestBox = () => h`<div class="head"><h2>Best and new</h2><button class="see" data-do="gobest">See all</button></div><div id="bline">${bestLine()}</div><div id="best" class="shelf"><p class="dim">Loading…</p></div>`;
 const viewBest = () => { best().page = 1; setTimeout(fillBest); return h`<div id="bline">${bestLine()}</div><div id="best" class="grid"><p class="dim">Loading…</p></div><p class="morebtn"><button class="btn soft" data-do="morebest" hidden>Show more</button></p>`; };
 async function fillBest(add) {
   const el = $('#best'), key = () => JSON.stringify([best(), ui.dkind, route]), was = key(); if (!el) return; const shelf = el.className === 'shelf', more = $('[data-do=morebest]');
   try {
     const r = await bestList(best().page); if (key() !== was || !$('#best')) return; const l = shelf ? ui.dkind ? r.list.slice(0, 20) : r.lists.flatMap(l => l.filter(x => x.img || DEMO).slice(0, 8)) : r.list, html = h`${l.map(bestTile)}`.s;
-    if (add) $('#best').insertAdjacentHTML('beforeend', html); else $('#best').innerHTML = html || '<p class="dim">Nothing is listed for this choice.</p>'; if (more) more.hidden = !r.more;
+    if (add) $('#best').insertAdjacentHTML('beforeend', html); else $('#best').innerHTML = html || '<p class="dim">Nothing is listed for this choice.</p>'; if (more) more.hidden = !r.more; if (bestWhen() === 'ott' && l.length) fillServices(l, add ? $('#best').children.length - l.length : 0);
   } catch (e) { if (key() !== was || !$('#best')) return; if (add) { best().page--; toast(e.message); } else $('#best').innerHTML = e.needKey ? '<p class="dim">This needs your free TMDB key. <a href="#setup">Add it in Setup</a>.</p>' : h`<p class="dim">${e.message}</p>`.s; }
 }
 function bestAgain() { best().page = 1; $('#bline').innerHTML = put(bestLine()); const e = $('#best'); e.scrollLeft = 0; e.innerHTML = '<p class="dim">Loading…</p>'; const m = $('[data-do=morebest]'); if (m) m.hidden = true; fillBest(); }

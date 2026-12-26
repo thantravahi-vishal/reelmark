@@ -183,7 +183,7 @@ button.pc{border:0;background:none;padding:0;text-align:left;color:inherit;font:
 .morebtn{text-align:center;margin-top:18px}
 .wide1{width:100%;margin:2px 0 14px;min-height:44px;font-size:calc(14px*var(--fs))}
 [hidden]{display:none!important}#plan .chip:not([aria-pressed=true]){background:var(--bg)}
-.bline{display:flex;gap:10px;align-items:center;margin-bottom:12px}.bline .seg{flex:1;margin:0}.filt{width:52px;height:52px}.filt[aria-pressed=true] svg{fill:none}.chosen{margin:-2px 0 10px;font-size:calc(14px*var(--fs));color:var(--dim)}.chosen .inl{margin-left:8px;min-height:36px}
+.bline{display:flex;gap:10px;align-items:center;margin-bottom:12px}.bline .seg{flex:1;margin:0}.bline .seg button{flex:1 1 auto;white-space:nowrap}.filt{width:52px;height:52px}.filt[aria-pressed=true] svg{fill:none}.chosen{margin:-2px 0 10px;font-size:calc(14px*var(--fs));color:var(--dim)}.chosen .inl{margin-left:8px;min-height:36px}
 .wrapc{display:flex;flex-wrap:wrap;gap:8px}dialog h4{margin:18px 0 8px;font-size:calc(15px*var(--fs))}dialog .wrapc .chip{min-height:40px;padding:0 14px;font-size:calc(14px*var(--fs))}dialog .split h2{margin:0}
 .shelf .pc small{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 /* the clock on an iPhone is always white, so a light page gets a dark strip behind it */

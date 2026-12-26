@@ -188,13 +188,15 @@ const RealApi = (() => {
   async function browse(f) {
     const movie = f.kind === 'movie', d = movie ? 'primary_release_date' : 'first_air_date', g = Object.keys(GENRES).filter(k => GENRES[k] === f.genre && (movie ? k < 10759 || k === '10770' : true));
     const q = { page: f.page || 1, sort_by: { rating: 'vote_average.desc', new: d + '.desc' }[f.sort] || 'popularity.desc', 'vote_count.gte': f.votes || (f.sort === 'rating' ? 100 : f.sort === 'new' ? 3 : 0) }; if (!movie) q.without_genres = '10763,10767'; // no news or talk shows
-    if (f.kind === 'anime') { q.with_original_language = 'ja'; q.with_genres = '16' + (g.length && f.genre !== 'Animation' ? ',' + (g.find(x => x >= 10759) || g[0]) : ''); }
+    if (f.kind === 'anime' || f.anime) { q.with_original_language = 'ja'; q.with_genres = '16' + (g.length && f.genre !== 'Animation' ? ',' + (g.find(x => x >= 10759) || g[0]) : ''); }
     else if (g.length) q.with_genres = g.join('|');
-    if (f.lang && f.kind !== 'anime') q.with_original_language = f.lang;
+    if (f.lang && f.kind !== 'anime' && !f.anime) q.with_original_language = f.lang;
+    if (f.ott) return page(await td('/discover/movie', { ...q, region: f.ott, 'with_release_type': '2|3', 'release_date.gte': f.from, 'release_date.lte': f.to, watch_region: f.ott, with_watch_monetization_types: 'flatrate|free|ads' })); // was in that country's theatres in those months, and streams there now
     if (f.year) { q[d + '.gte'] = f.year + '-01-01'; q[d + '.lte'] = f.year + '-12-31'; }
     if (f.from) q[d + '.gte'] = f.from;
     if (f.to || f.sort === 'new') q[d + '.lte'] = f.to || localDay(Date.now());
-    const r = await td('/discover/' + (movie ? 'movie' : 'tv'), q); return Object.assign(r.results.map(x => ({ ...(movie ? fromMovie(x) : fromTdTv(x)), wide: x.backdrop_path ? TMDB_IMG.replace(/w\d+$/, 'w780') + x.backdrop_path : '' })).filter(x => x.kind === f.kind), { more: (r.page || 1) < (r.total_pages || 1) });
+    return page(await td('/discover/' + (movie ? 'movie' : 'tv'), q));
+    function page(r) { return Object.assign(r.results.map(x => ({ ...(movie ? fromMovie(x) : fromTdTv(x)), wide: x.backdrop_path ? TMDB_IMG.replace(/w\d+$/, 'w780') + x.backdrop_path : '' })).filter(x => x.kind === f.kind), { more: (r.page || 1) < (r.total_pages || 1) }); }
   }
   async function today() {
     const c = (local.country || 'US'), [a, b] = await Promise.all([tm('/schedule?country=' + c + '&date=' + localDay(Date.now())), tm('/schedule/web?date=' + localDay(Date.now()))]), seen = {};
