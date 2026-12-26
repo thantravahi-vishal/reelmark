@@ -1,0 +1,143 @@
+/* Reelmark's helpers on screen: tonight, together, subscriptions, catching up, filler and the story so far. */
+Object.assign(ICON, { moon: 'M20 14.500A8.500 8.500 0 1 1 9.500 4a7 7 0 0 0 10.500 10.500z', pair: 'M9 11a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM2.500 20c.5-4 3-6 6.500-6s6 2 6.500 6M16 4.300a3.500 3.500 0 0 1 0 6.400M18 14.500c2 .8 3.200 2.700 3.500 5.500', card: 'M3 6h18v12H3zM3 10h18M7 15h4' });
+const quick = () => h`<nav class="quick" aria-label="Helpers"><a href="#tonight">${icon('moon')}Tonight</a><a href="#together">${icon('pair')}Together</a><a href="#services">${icon('card')}Subscriptions</a></nav>`;
+const joinWords = l => l.length > 1 ? l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1] : l[0] || '';
+const save2 = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } }, load2 = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
+
+/* ---------- tonight ---------- */
+const TIMES = [[25, '25 min'], [45, '45 min'], [90, '1½ hours'], [150, '2½ hours']], INCLUDED = /^(Subscription|Free)/;
+function whereLine(it) { // where it streams, without holding up the rest
+  if (!Api.hasMovies()) return ''; const c = watchIn(), s = watchSeason(it), k = it.id + c + s, w = places[k];
+  if (!w) { places[k] = { wait: true }; Api.watch(it, c, s).then(r => { places[k] = r; }).catch(() => { delete places[k]; return 'no'; }).then(r => { const e = $('#wl'); if (e && e.dataset.id === it.id) e.innerHTML = r === 'no' ? '' : put(whereLine(it)); }); }
+  if (!w || w.wait) return 'Checking where it streams…'; const l = (w.list || []).filter(p => p.how.some(x => INCLUDED.test(x))), go = p => { const m = SEARCH_AT.find(x => x[0].test(p.name)); return m ? m[1] + encodeURIComponent(it.title) : w.link; };
+  return l.length ? h`On ${l.slice(0, 3).map((p, i) => h`${i ? ', ' : ''}<a href="${go(p)}" target="_blank" rel="noopener">${p.name}</a>`)}` : 'Not on a subscription in ' + (COUNTRIES.find(x => x[0] === c) || [c, c])[1] + ' right now';
+}
+function viewTonight() {
+  const min = +ui.tmin || 45, mood = ui.tmood || 'any', key = min + mood, l = tonight(S, min, mood, now()); if (!ui.tn || ui.tn.key !== key) ui.tn = { key, n: 0 };
+  const x = l.length ? l[ui.tn.n % l.length] : null, m = x && x.m * x.fits;
+  return h`<h2 class="first2">How long do you have?</h2>${chips('tmin', TIMES, min)}<h2>What are you in the mood for?</h2>${chips('tmood', Object.entries(MOODS).map(([k, v]) => [k, v[0]]), mood)}
+  ${x ? h`<section class="pick1"><div class="art1" aria-hidden="true">${art(x.i)}</div><a href="#t-${x.i.id}">${poster(x.i)}</a><h1>${T(x.i)}</h1><p>${x.e ? epLabel(x.e) + (x.fits > 1 ? ' and ' + plural(x.fits - 1, 'more episode') : '') : 'Movie'} · ${dur(m)}</p><p class="dim">${x.why}.</p><p id="wl" data-id="${x.i.id}">${whereLine(x.i)}</p>
+  <div class="acts"><a class="btn gold" href="#t-${x.i.id}">Watch this</a>${l.length > 1 ? h`<button class="btn soft" data-do="another">Another one</button>` : ''}</div></section>` : h`<div class="empty"><h3>Nothing fits that</h3><p>Try more time or another mood. Picks come from Watching and Plan to watch.</p></div>`}`;
+}
+
+/* ---------- which subscription is worth it ---------- */
+const WHERE = 'reelmark-where'; let checking = false;
+const serviceTitles = () => { const recent = new Set(events(S).filter(e => e.ts > now() - 90 * DAY).map(e => e.it.id)), n = i => i.list === 'watching' ? 0 : recent.has(i.id) ? 1 : 2; return Object.values(S.items).filter(i => i.list === 'watching' || i.list === 'plan' || (i.list && recent.has(i.id))).sort((a, b) => n(a) - n(b) || (b.added || 0) - (a.added || 0)).slice(0, 180); };
+function whereMap() { const w = load2(WHERE); return w && w.c === watchIn() ? w : { c: watchIn(), t: {} }; }
+async function checkServices() {
+  if (checking || !Api.hasMovies()) return; checking = true;
+  try {
+    const w = whereMap(), old = now() - 7 * DAY, todo = serviceTitles().filter(i => !(w.t[i.id] && w.t[i.id][1] > old)); let bad = 0;
+    for (let n = 0; n < todo.length && route === 'services'; n += 6) {
+      await Promise.all(todo.slice(n, n + 6).map(async i => { try { const r = await Api.watch(i, w.c, 0); w.t[i.id] = [(r.list || []).filter(p => p.how.some(x => INCLUDED.test(x))).map(p => p.name), now()]; } catch (e) { bad++; } }));
+      save2(WHERE, w); if (route === 'services') $('#worth').innerHTML = put(worthList(n + 6 < todo.length ? 'Checking your titles, ' + Math.min(n + 6, todo.length) + ' of ' + todo.length + '…' : bad ? plural(bad, 'title') + ' could not be checked. Open this page again to retry.' : ''));
+    }
+  } finally { checking = false; }
+}
+function worthList(note) {
+  const w = whereMap(), mineNow = serviceTitles(), known = mineNow.filter(i => w.t[i.id]), where = Object.fromEntries(known.map(i => [i.id, w.t[i.id][0]])), l = worth(S, where, now()), none = known.filter(i => !where[i.id].length && i.list === 'plan').length;
+  if (!l.length) return h`<p class="dim">${note || (mineNow.length ? 'None of your titles are on a subscription in this country.' : 'Add titles to Watching or Plan to watch first.')}</p>`;
+  const top = l[0], skip = l.slice(1).filter(x => !x.only && !x.watching && !x.minutes);
+  return h`<div class="panel best"><small>Best for your lists</small><h2>${top.name}</h2><p>${[top.plan ? plural(top.plan, 'title') + ' you plan to watch' : '', top.watching ? top.watching + ' you are watching' : ''].filter(Boolean).join(' and ')}${top.only ? ', ' + top.only + ' of them on no other subscription' : ''}.</p></div>${note ? h`<p class="dim">${note}</p>` : ''}
+  ${l.slice(0, 12).map(x => h`<div class="svc"><b>${x.name}</b><span>${x.plan + x.watching}</span><div class="meter"><i style="width:${(x.plan + x.watching) / Math.max(1, ...l.map(y => y.plan + y.watching)) * 100}%"></i></div><small>${[x.plan ? x.plan + ' planned' : '', x.watching ? x.watching + ' watching' : '', x.only ? x.only + ' only here' : '', x.minutes ? dur(x.minutes) + ' in the last 90 days' : ''].filter(Boolean).join(' · ')}</small></div>`)}
+  ${skip.length ? h`<p class="dim">You could do without ${joinWords(skip.slice(0, 4).map(x => x.name))}: what they have for you is also elsewhere.</p>` : ''}${none ? h`<p class="dim">${plural(none, 'planned title')} ${none === 1 ? 'is' : 'are'} on no subscription right now.</p>` : ''}
+  <p><small>The time is for titles each service has now, wherever you watched them. Prices are not included. Data from <a href="https://www.justwatch.com" target="_blank" rel="noopener">JustWatch</a>.</small></p>`;
+}
+function viewServices() { if (!Api.hasMovies()) return keyCard(); setTimeout(checkServices); return h`<p class="dim">Which streaming service has the most of what you watch and plan to watch in ${(COUNTRIES.find(x => x[0] === watchIn()) || ['', watchIn()])[1]}.</p><div id="worth">${worthList('Checking your titles…')}</div>`; }
+
+/* ---------- watch together ---------- */
+let room = null, roomErr = '', roomBusy = false, votes = [], lastVote = null; const voted = new Set();
+const roomCall = v => DEMO ? Api.together(v) : helper('together', { votes: v });
+async function openRoom() {
+  if (roomBusy) return; roomBusy = true;
+  try { do { const send = votes.splice(0); let r; try { r = await roomCall(send); } catch (e) { votes.unshift(...send); throw e; } const had = new Set((room ? room.matches : r.matches).map(m => m.id)); room = r; r.voted.forEach(id => voted.add(id)); roomErr = ''; const fresh = r.matches.find(m => !had.has(m.id)); if (fresh) toast('It is a match: you both want ' + fresh.title); } while (votes.length); }
+  catch (e) { roomErr = /Unknown request/.test(e.message) ? 'Your Google script needs the newest version first. The steps are at the top of Setup.' : e.message; }
+  roomBusy = false; const m = $('#matches'); if (route === 'together') { if (m && $('#swipe')) m.innerHTML = put(matchList()); else render(); }
+}
+const same = (a, b) => a.kind === b.kind && plainTitle(a.title) === plainTitle(b.title);
+const inLists = x => mine(x.id) || Object.values(S.items).find(i => i.list && same(i, x));
+function roomDeck() { // what someone else liked is mixed in without saying so
+  const out = [], add = x => { if (/^(tv|mv|x)\d+$/.test(x.id) && !voted.has(x.id) && !out.some(y => same(y, x))) out.push(x); }, theirs = room.deck, plan = animeFirst(Object.values(S.items).filter(i => i.list === 'plan')).map(i => ({ id: i.id, title: i.title, kind: i.kind, year: i.year, img: i.img })), hot = (ui.hot || []).filter(x => !inLists(x));
+  theirs.forEach(add); plan.forEach(add); hot.forEach(add); return out.sort((a, b) => hash(a.id + today()) - hash(b.id + today()));
+}
+const matchList = () => h`<h2>You both want to watch</h2>${room.matches.length ? h`<div class="shelf">${room.matches.map(m => h`<div>${tile(keepCard(m), room.people.length > 1 ? 'With ' + joinWords(m.who) : null)}${inLists(m) ? '' : h`<button class="chip small" data-do="twadd" data-id="${m.id}">Add to plan</button>`}</div>`)}</div>` : h`<p class="dim">Matches show up here as soon as you both say yes.</p>`}`;
+const keepCard = x => S.items[x.id] || keep({ genres: [], ids: {}, eps: [], ...x });
+function viewTogether() {
+  if (!DEMO && !canRefresh()) return h`<div class="empty"><h3>Log in first</h3><p>Watching together uses your Reelmark account and the people you invited.</p><a class="btn" href="#setup">Open Setup</a></div>`;
+  if (!room) { if (!roomErr) { setTimeout(openRoom); return h`<p class="wait">Loading…</p>`; } const e = roomErr; roomErr = ''; return h`<div class="empty"><h3>This did not open</h3><p>${e}</p><button class="btn" data-do="retry">Try again</button></div>`; }
+  if (!ui.hot) { ui.hot = []; if (Api.hasMovies()) cached('trending', Api.trending).then(l => { ui.hot = animeFirst(l); if (route === 'together' && !$('#swipe')) render(); }).catch(() => { }); }
+  const l = roomDeck(), x = l[0], alone = !room.people.length;
+  return h`<p class="dim">${alone ? '' : 'You and ' + joinWords(room.people) + ' each swipe on your own. Only what you both like is shown.'}</p>${alone ? h`<div class="panel"><h3>Invite someone first</h3><p>${guest() ? 'Nobody else is using Reelmark here yet.' : 'Make an invite link in Setup and send it to your brother. You can start swiping now, and matches appear once they do too.'}</p>${guest() ? '' : h`<a class="btn soft" href="#setup">Open Setup</a>`}</div>` : ''}
+  ${x ? h`<section class="swipe" id="swipe" data-id="${x.id}">${l[1] ? h`<div class="scard under" aria-hidden="true">${poster(keepCard(l[1]))}</div>` : ''}<div class="scard" id="scard">${poster(keepCard(x))}<span class="yes">Yes</span><span class="no">No</span></div></section><div class="swname"><b>${T(keepCard(x))}</b><small>${[x.year, isMovie(x) ? 'Movie' : KINDS[x.kind]].filter(Boolean).join(' · ')}</small></div>
+  <div class="swbtn"><button class="tool big1" data-do="vote" data-v="0" aria-label="No">${icon('close')}</button><button class="tool" data-do="unvote" aria-label="Take back the last answer" ${raw(lastVote ? '' : 'disabled')}>${icon('again')}</button><button class="tool big1 yes1" data-do="vote" data-v="1" aria-label="Yes">${icon('heart')}</button></div>` : h`<div class="empty"><h3>That is everything for now</h3><p>New titles arrive as your lists and the week's trending ones change.</p></div>`}
+  <div id="matches">${matchList()}</div>`;
+}
+function sendVote(yes) {
+  const id = $('#swipe') && $('#swipe').dataset.id; if (!id) return; const x = keepCard({ id }), el = $('#scard'), done = () => { voted.add(id); lastVote = id; votes.push({ id, v: yes ? 1 : 0, title: x.title, kind: x.kind, year: x.year, img: x.img }); render(); openRoom(); };
+  if (matchMedia('(prefers-reduced-motion:reduce)').matches) return done(); el.style.transition = 'transform .24s,opacity .24s'; el.style.transform = `translateX(${yes ? 130 : -130}%) rotate(${yes ? 14 : -14}deg)`; el.style.opacity = 0; setTimeout(done, 230);
+}
+let grab = null;
+addEventListener('pointerdown', e => { const c = e.target.closest && e.target.closest('#scard'); if (c) grab = { c, x: e.clientX, id: e.pointerId }; });
+addEventListener('pointermove', e => { if (!grab || e.pointerId !== grab.id) return; const d = grab.d = e.clientX - grab.x; grab.c.style.transition = 'none'; grab.c.style.transform = `translateX(${d}px) rotate(${d / 22}deg)`; grab.c.querySelector('.yes').style.opacity = Math.max(0, d / 90); grab.c.querySelector('.no').style.opacity = Math.max(0, -d / 90); });
+const letGo = e => { if (!grab || e.pointerId !== grab.id) return; const g = grab; grab = null; if (e.type === 'pointerup' && Math.abs(g.d || 0) > 90) return sendVote(g.d > 0); g.c.style.transition = 'transform .2s'; g.c.style.transform = ''; g.c.querySelectorAll('span.yes,span.no').forEach(x => { x.style.opacity = 0; }); };
+addEventListener('pointerup', letGo); addEventListener('pointercancel', letGo);
+
+/* ---------- on a title: catching up, filler and the story so far ---------- */
+const longDay = t => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'long' });
+function planBox(it) {
+  if (!['watching', 'plan', 'hold'].includes(it.list)) return ''; const c = catchUp(it, now()); if (!c) return '';
+  const per = +ui.perDay || (c.date && c.perDay <= 12 ? c.perDay : 2), end = finishBy(c.left, per, now()), late = c.date && end >= c.date, opts = [...new Set([1, 2, 3, 5, ...(c.date && c.perDay <= 12 ? [c.perDay] : [])])].sort((a, b) => a - b);
+  return h`<div class="panel" id="plan" data-id="${it.id}"><h3>Catch-up plan</h3><p>${c.date ? c.perDay > 12 ? h`${c.left} episodes are too many to finish before ${c.what} on ${longDay(c.date)}.` : h`Watch <b>${c.perDay} a day</b> and you will finish before ${c.what} on ${longDay(c.date)}.` : h`${c.left} episodes, about ${dur(c.minutes)}.`}</p>
+  <div class="chips">${opts.map(n => h`<button class="chip" data-do="perday" data-v="${n}" aria-pressed="${n === per}">${n} a day</button>`)}</div><p class="dim">At ${per} a day, about ${dur(c.minutes / c.left * per)}, you finish on ${new Date(end).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: new Date(end).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' })}${late ? ', which is too late for that' : ''}.</p></div>`;
+}
+const fillAsked = {};
+async function askFiller(it) {
+  const ids = [...new Set(Object.values(it.mal || {}))].filter(Boolean); if (it.kind !== 'anime' || !ids.length || !Api.episodes || fillAsked[it.id] || (it.fill && it.fill.at > now() - (it.ended ? 90 : 14) * DAY)) return; fillAsked[it.id] = true;
+  try { const got = {}; for (const id of ids) got[id] = await Api.episodes(id); const f = { at: now(), ...fillerKeys(it, got) }, cur = item({ id: it.id }) || it, changed = JSON.stringify((cur.fill || {}).k || []) !== JSON.stringify(f.k); cur.fill = f; if (S.items[it.id]) { if (changed && cur.skipFill) touch(cur, now()); save(); } if (changed && location.hash === '#t-' + it.id && !busyTyping() && !$('#dlg').open) render(); } catch (e) { delete fillAsked[it.id]; }
+}
+const stories = {};
+async function openStory(id, all) {
+  const it = item({ id }), seen = { ...(it.seen || {}), ...currentSeen(it) }, past = eps(it).filter(e => epKey(e) in seen), n = all ? past.length : 6; dialog(h`<h2>Story so far</h2><p class="dim">Loading…</p>`);
+  const s = stories[id] = stories[id] || await Api.story(it, [...new Set(past.map(e => e.s))]); if (!$('#dlg').open) return; const told = past.filter(e => s[epKey(e)]), l = told.slice(-n);
+  dialog(h`<h2>Story so far</h2>${l.length ? h`<p class="dim">${T(it)}, only episodes you have watched.</p>${told.length > l.length ? h`<button class="btn soft" data-do="storyall" data-id="${id}">Show from the start</button>` : ''}${l.map(e => h`<div class="tale"><b>${epLabel(e)}${e.name ? ' · ' + e.name : ''}</b><p>${s[epKey(e)]}</p></div>`)}` : h`<p>Nobody has written summaries for the episodes you watched yet.</p>`}<div class="row end"><button class="btn" data-do="close">Done</button></div>`);
+  if (!all) $('#dlg').scrollTop = 1e6;
+}
+const away = it => { const l = Object.values(it.seen || {}).filter(Boolean), d = l.length ? (now() - Math.max(...l)) / DAY : 0; return d > 30 ? h`<p class="dim">${d > 365 ? 'It has been over a year' : d > 60 ? 'It has been ' + Math.round(d / 30) + ' months' : 'It has been a month'} since you watched this. <button class="inl" data-do="story" data-id="${it.id}">Read the story so far</button></p>` : ''; };
+
+/* ---------- tracking that has gone quiet, and earlier copies ---------- */
+const quietOnes = () => Object.entries(local.beats || {}).filter(([, b]) => now() - (b.ok || b.since || now()) > 2 * DAY);
+const beatNote = () => quietOnes().map(([n, b]) => h`<div class="fresh"><span><b>${n === 'Prime' ? 'Prime Video' : n} has stopped updating</b><small>${b.ok ? 'Last worked ' + fmtDay(b.ok) + '. ' : ''}${b.why || 'Nothing has arrived for 2 days.'} Open Scriptable and run Reelmark.</small></span><button class="btn soft" data-do="nobeat" data-v="${n}" aria-label="Stop checking ${n}">${icon('close')}</button></div>`);
+async function goBackDialog() {
+  dialog(h`<h2>Go back to an earlier day</h2><p class="dim">Loading…</p>`); const r = await helper('dailies').catch(e => { throw /Unknown/.test(e.message) ? new Error('Update your Google script first. The steps are at the top of Setup.') : e; });
+  dialog(h`<h2>Go back to an earlier day</h2><p>${r.days.length ? 'Reelmark keeps a copy of each of the last 7 days. Going back changes your lists and marks on all your devices.' : 'The first copy is made tomorrow at 8 in the morning, then one every day.'}</p>${r.days.map(d => h`<button class="opt" data-do="goback" data-v="${d.slot}" data-n="${d.day}"><b>${fmtDay(d.day + 'T12:00')}</b><small>${plural(d.n, 'title')}</small></button>`)}<div class="row end" style="margin-top:14px"><button class="btn soft" data-do="close">Close</button></div>`);
+}
+function phraseSteps(kind) {
+  return h`<ol class="steps"><li><button class="btn soft" data-do="copysay">Copy my Siri link</button></li><li>In Shortcuts, tap + and add <b>Ask for Input</b>. Choose Text, and write: What did you watch?</li><li>Add <b>URL Encode</b>. It uses the answer by itself.</li><li>Add <b>Get Contents of URL</b>. Paste the link, then with the cursor at its very end choose <b>URL Encoded Text</b> above the keyboard.</li><li>Add <b>Speak Text</b>.</li><li>Name the shortcut <b>My shows</b>.</li></ol><p>Then say "Hey Siri, My shows" and answer:</p><ul class="steps"><li>"What's next"</li><li>"I finished episode 5 of One Piece"</li><li>"Season 2 episode 3 of" and the title, or just the name of a movie</li><li>"Undo", to take the last one back</li></ul><p class="dim">This also works for JioHotstar, ZEE5, Sun NXT and ETV Win, which have no history to read. Earlier episodes are marked too.</p>`;
+}
+const helpPanel = () => h`<div class="panel" id="siri"><h3>Widget and Siri</h3>${DEMO ? h`<p class="dim">This works in the real app, not in this preview.</p>` : !local.helper ? h`<p class="dim">Log in first.</p>` : h`<details><summary>Watch next on your Home Screen</summary><ol class="steps"><li>Under Watch history below, tap Copy my script and paste it over your Reelmark script in Scriptable.</li><li>Press and hold the Home Screen, tap Edit, Add Widget, Scriptable, and pick the medium or large size.</li><li>Press and hold the new widget, tap Edit Widget. Script: <b>Reelmark</b>. When Interacting: <b>Run Script</b>.</li><li>Tap the tick beside an episode to mark it. Undo appears for ten minutes.</li></ol><p class="dim">iPhone decides when widgets refresh, so it can be up to half an hour behind. The buttons need iOS 17 and Scriptable 1.8 or newer.</p></details><details><summary>Ask Siri</summary>${phraseSteps()}</details>`}</div>`;
+
+Object.assign(VIEWS, { tonight: [viewTonight, 'Tonight', 'home'], together: [viewTogether, 'Together', 'home'], services: [viewServices, 'Subscriptions', 'home'] });
+Object.assign(DO, {
+  another() { ui.tn.n++; render(); }, perday(d) { ui.perDay = d.v; const p = $('#plan'); if (p) p.outerHTML = put(planBox(item(p.dataset))); },
+  vote(d) { sendVote(d.v === '1'); }, unvote() { if (!lastVote) return; const id = lastVote; lastVote = null; voted.delete(id); votes.push({ id, v: null }); render(); openRoom(); },
+  async twadd(d, el) { el.disabled = true; const i = mine(d.id) || await Api.get(d.id); if (i.list) return el.remove(); change(i, T(i) + ' is in Plan to watch', x => { x.list = 'plan'; }); el.remove(); },
+  story(d) { return openStory(d.id); }, storyall(d) { return openStory(d.id, true); }, names(d) { ui.names = d.id; render(); },
+  skipfill(d) { const it = item(d); change(it, it.skipFill ? 'Filler counts again' : 'Filler episodes are skipped', i => { i.skipFill = !i.skipFill; i.list = i.list || 'plan'; }); render(); },
+  async nobeat(d) { delete local.beats[d.v]; saveLocal(); paintFresh(); await helper('forgetBeat', { name: d.v }); },
+  copysay() { copy(local.helper + '?k=' + local.token + '&f=say&q=', 'Link copied'); }, async oldday() { try { await goBackDialog(); } catch (e) { $('#dlg').close(); throw e; } },
+  goback(d) { ask('Go back to ' + fmtDay(d.n + 'T12:00') + '?', 'Everything you marked or changed since then is taken back, on all your devices.', 'Go back', async () => { $('#dlg').close(); toast('Going back…'); const r = await helper('daily', { slot: d.v }), was = S; if (!r.state || !r.state.items) throw new Error('That copy could not be read.'); S = rollBack(S, r.state, now()); save(); render(); await syncNow(true); toast('Your library is as it was on ' + fmtDay(d.n + 'T12:00'), () => { S = rollBack(S, was, now()); save(); render(); syncNow(true); }); }); },
+});
+
+/* ---------- a page with your watchlists ---------- */
+async function shareProfilePage() {
+  if (S.settings.privateProfile) throw new Error('Your profile is private. Turn that off in Setup, Preferences, to share it.');
+  if (DEMO || !local.helper || local.expired) throw new Error(DEMO ? 'This works in the real app, not in this preview.' : 'Log in first, so the page can stay up to date.'); if (oldHelper()) throw new Error('Update your Google script first. The steps are at the top of Setup.');
+  if (!S.settings.name && local.me && local.me.name) { S.settings.name = local.me.name; S.settings.updated = now(); save(); }
+  dialog(h`<h2>Your profile page</h2><p class="dim">Making the link…</p>`); if (!await syncNow(true)) throw new Error(syncErr || 'Could not reach your account. Try again.');
+  const url = location.origin + location.pathname.replace(/[^/]*$/, '') + 'list.html#' + (await helper('share', { list: 'profile' })).id + (route === 'lists' ? '/' + ui.status + '/' + ui.kind : ''), on = S.settings.profile || PROFILE;
+  dialog(h`<h2>Your profile page</h2><p>Anyone with the link can see these lists, without an account. They see titles and posters, not your ratings, notes or dates.</p>${[...Object.entries(STATUS), ['fav', 'Favourites']].map(([k, l]) => h`<label class="tick"><input type="checkbox" data-pro="${k}" ${raw(on.includes(k) ? 'checked' : '')}>${l}</label>`)}
+  <div class="row" style="margin-top:12px"><a class="btn" href="${url}" target="_blank" rel="noopener">Open the page</a>${navigator.share ? h`<button class="btn soft" data-do="sendshare" data-v="${url}">${icon('share')}Send</button>` : ''}<button class="btn soft" data-do="copyshare" data-v="${url}">Copy link</button></div><p class="dim" style="margin-top:12px">The page follows your lists within a few minutes.</p><div class="row" style="justify-content:space-between"><button class="btn soft" data-do="unshare" data-id="profile">Stop sharing</button><button class="btn soft" data-do="close">Done</button></div>`);
+}
+let proT; document.addEventListener('change', e => { const k = e.target.dataset.pro; if (!k) return; const on = new Set(S.settings.profile || PROFILE); e.target.checked ? on.add(k) : on.delete(k); S.settings.profile = [...on]; S.settings.updated = now(); save(); clearTimeout(proT); proT = setTimeout(() => syncNow(true), 900); });
+// A picture that does not load gives way to the poster.
+document.addEventListener('error', e => { const i = e.target; if (!i.classList || !i.classList.contains('wide')) return; const id = (/^#t-(.+)/.exec(location.hash) || [])[1], it = id && item({ id }); if (it) i.replaceWith(document.createRange().createContextualFragment(poster(it).s)); else i.remove(); }, true);

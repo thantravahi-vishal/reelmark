@@ -3,7 +3,7 @@
 set -e; cd "$(dirname "$0")"; rm -rf dist; mkdir -p dist
 cp -r app dist/app; cp -r app dist/preview; cp demo.js dist/preview/; rm dist/preview/sw.js dist/preview/manifest.webmanifest
 sed -i 's|<!--demo-->|<script src="demo.js"></script>|; /manifest.webmanifest/d' dist/preview/index.html; sed -i '/<!--demo-->/d' dist/app/index.html
-{ cat helper/helper.gs helper/push.gs helper/people.gs; printf '\n/* ---------- shared with the app ---------- */\n'; cat app/core.js app/sweep.js | grep -v '^if (typeof module'; } > dist/google-helper.txt
+{ cat helper/helper.gs helper/more.gs helper/push.gs helper/people.gs; printf '\n/* ---------- shared with the app ---------- */\n'; cat app/core.js app/sweep.js app/smart.js | grep -v '^if (typeof module'; } > dist/google-helper.txt
 cp dist/google-helper.txt dist/app/
 (cd tracker && python3 -m zipfile -c ../dist/app/reelmark-tracker.zip *)
 cp iphone/head.js dist/app/reelmark.meta.js

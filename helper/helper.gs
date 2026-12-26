@@ -20,7 +20,6 @@ function readLibrary() { var t = file().getBlob().getDataAsString('UTF-8'); retu
 function writeLibrary(s) { file().setContent(JSON.stringify(s)); var r = rev() + 1; props().setProperty('rev', String(r)); return r; }
 function rev() { return +(props().getProperty('rev') || 0); }
 function locked(f) { var l = LockService.getScriptLock(); l.waitLock(25000); try { return f(); } finally { l.releaseLock(); } }
-function inbox(v) { if (v) { v = v.slice(-40); while (JSON.stringify(v).length > 6000) v.shift(); props().setProperty('inbox', JSON.stringify(v)); } return JSON.parse(props().getProperty('inbox') || '[]'); }
 
 function startTimers() {
   ScriptApp.getProjectTriggers().forEach(function (x) { ScriptApp.deleteTrigger(x); });
@@ -44,6 +43,7 @@ function doGet(e) {
   if (!q.k) return firstOpen();
   if (!allowed(q.k)) return json({ error: 'This helper link is no longer valid.' });
   if (q.f === 'scrobble') return json(scrobble(q));
+  if (q.f === 'say') return ContentService.createTextOutput(say(q.q)).setMimeType(ContentService.MimeType.TEXT);
   var s = readLibrary() || newState(), now = Date.now();
   if (q.f === 'ical') return ContentService.createTextOutput(makeICS(s, now)).setMimeType(ContentService.MimeType.ICAL);
   if (q.f === 'rss') return ContentService.createTextOutput(makeRSS(s, now)).setMimeType(ContentService.MimeType.RSS);
@@ -63,9 +63,10 @@ function doPost(e) {
     }
     var b = JSON.parse(text); who = ''; if (b.do === 'login') return json(login(b)); if (b.do === 'join') return json(join(b)); if (b.do === 'shared') return json(shared(b));
     if (!allowed(b.k)) return json({ error: 'This helper link is no longer valid.' });
-    var f = { ping: function () { return { ok: true }; }, pull: function () { return locked(function () { return { rev: rev(), state: readLibrary() }; }); }, push: push, clearInbox: function (b) { return locked(function () { inbox(inbox().filter(function (x) { return b.ts.indexOf(x.ts) < 0; })); return { ok: true }; }); },
+    var f = { ping: function () { return { ok: true }; }, pull: function () { return locked(function () { return { rev: rev(), state: readLibrary(), beats: beats() }; }); }, push: push, clearInbox: function (b) { return locked(function () { inbox(inbox().filter(function (x) { return b.ts.indexOf(x.ts) < 0; })); return { ok: true }; }); },
       backup: function () { saveBackup(); return { ok: true }; }, note: function () { return JSON.parse(props().getProperty('note') || '{}'); }, pushSave: pushSave, pushDrop: pushDrop, pushTest: pushTest, malLogin: malLogin, malList: malList, malUpdate: malUpdate,
-      account: account, setEmail: setEmail, logoutOthers: logoutOthers, listPeople: listPeople, invite: invite, removePerson: removePerson, share: share, unshare: unshare }[b.do];
+      account: account, setEmail: setEmail, logoutOthers: logoutOthers, listPeople: listPeople, invite: invite, removePerson: removePerson, share: share, unshare: unshare,
+      widget: widget, forgetBeat: forgetBeat, dailies: dailies, daily: daily, together: together }[b.do];
     return json(f ? f(b) : { error: 'Unknown request.' });
   } catch (x) { return json({ error: String(x.message || x) }); }
 }
@@ -78,6 +79,7 @@ function push(b) {
   });
 }
 function scrobble(b) {
+  if (b.beat) return beat(b.beat);
   if (b.items) return { items: report(b.items.slice(0, 40)) }; // the browser tracker sends several at once
   var q = readScrobble(b); if (!q) return { ignored: true };
   var r = report([b])[0]; return r === 'waiting' ? { ok: true, waiting: q.title } : { ok: true, marked: q.title };
@@ -85,19 +87,22 @@ function scrobble(b) {
 /* Says for each viewing: marked, known (marked before), waiting (the app looks it up next time it opens) or none. */
 function report(list) {
   return locked(function () {
-    var s = readLibrary() || newState(), now = Date.now(), changed = false, wait = inbox();
+    var s = readLibrary() || newState(), now = Date.now(), changed = settle(s) > 0, wait = inbox(), had = wait.length;
+    if (had + list.length > WAIT_MAX) { if (changed) { writeLibrary(s); setNext(s); } throw new Error('Too much is waiting to be added. Open Reelmark once, then run this again. Nothing is lost.'); }
     var out = list.map(function (b) {
       var q = readScrobble(b); if (!q) return 'none';
       var at = +b.at > now - 400 * DAY && +b.at < now ? +b.at : now, it = findItem(s, q), old = it && JSON.stringify([it.seen, it.rewatches]);
       if (it && applyScrobble(s, q, at)) { if (JSON.stringify([it.seen, it.rewatches]) === old) return 'known'; changed = true; return 'marked'; }
-      if (it && b.service) return 'none'; // the title is there, but not this episode
+      if (it && (at < now - 14 * DAY || isMovie(it))) { if (b.service) return 'none'; } // too long ago to be an episode that is not listed yet
       q.ts = at; while (wait.some(function (x) { return x.ts === q.ts; })) q.ts++; wait.push(q); return 'waiting';
     });
-    if (changed) { writeLibrary(s); setNext(s); } inbox(wait); return out;
+    if (changed) { writeLibrary(s); setNext(s); } if (wait.length !== had) inbox(wait);
+    if (had < WAIT_WARN && wait.length >= WAIT_WARN) notify({ id: '', title: wait.length + ' viewings are waiting', body: 'Open Reelmark so it can add them.' }, true);
+    return out;
   });
 }
 
-function dailyEmail() { each(dayMail); }
+function dailyEmail() { each(dayBackup); each(watchBeats); each(dayMail); }
 function monthlyBackup() { each(function () { if (readLibrary()) saveBackup(); }); }
 function dayMail() {
   var s = readLibrary(); if (!s || s.settings.dailyEmail === false) return;

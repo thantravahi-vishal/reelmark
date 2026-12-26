@@ -1,7 +1,7 @@
 
 /* ---------- people: each one has their own login, library, notifications and emails. The owner of this script is '' ---------- */
 var who = '', MAX_PEOPLE = 6;
-var SHARED = /^(folder|pushD|pushPub|waited|people|invites|shares|resetUntil|jwt .*|fail .*)$/; // everything else is kept apart for each person
+var SHARED = /^(folder|roomFile|pushD|pushPub|waited|people|invites|shares|resetUntil|jwt .*|fail .*)$/; // everything else is kept apart for each person
 function props() {
   var p = PropertiesService.getScriptProperties(), n = function (k) { return !who || SHARED.test(k) ? k : who + ':' + k; };
   return { getProperty: function (k) { return p.getProperty(n(k)); }, setProperty: function (k, v) { p.setProperty(n(k), v); }, deleteProperty: function (k) { p.deleteProperty(n(k)); },
@@ -25,7 +25,7 @@ function allowed(k) {
   who = ''; return false;
 }
 function tmdbKey() { return props().getProperty('tmdb') || as('', function () { return props().getProperty('tmdb'); }) || ''; }
-var VERSION = 2; // the app asks for the newest script when this is lower than it needs
+var VERSION = 3; // the app asks for the newest script when this is lower than it needs
 function about() { var p = person(); return { v: VERSION, name: p.name, owner: !who, email: who ? p.email || '' : '' }; }
 
 /* The app stretches the password before sending it, so this script never sees the password itself. */

@@ -63,7 +63,7 @@ test('notifications: sealed so only the phone can read them, signed as Apple req
 test('sealing works for every length and many keys', async () => { const { g } = google(); for (let i = 0; i < 40; i++) { const ph = await phone(), x = { a: 'é提'.repeat(i) }; assert.deepEqual(await ph.open([...g.sign8(g.sealed(ph.sub, JSON.stringify(x)))]), x); } });
 test('told on the minute, once, and not again after the app saves', async () => {
   const x = google(), ph = await phone(), T = x.G.t, s = lib([tv(1, 'Show', [T + 7 * 6e4]), 'watching'], [tv(3, 'Dropped', [T + 7 * 6e4]), 'dropped']); x.G.world = world({}); let rev = x.post('push', { rev: 0, state: s, cfg: { tmdb: 'tmdbkey' } }).rev; x.post('pushSave', { sub: ph.sub }); x.P.nextSweep = String(T + D);
-  x.g.tick(); assert.equal(x.sent.length, 0); x.G.t = T + 5 * 6e4; x.g.tick(); assert.equal(x.sent.length, 1); assert.ok(x.sent[0].t - (T + 7 * 6e4) < 3000); const n = await ph.open(x.sent[0].o.payload); assert.equal(n.title, 'Show'); assert.match(n.body, /Season 1 has started: S01 E01, E1/); assert.equal(n.id, 'tv1');
+  x.g.tick(); assert.equal(x.sent.length, 0); x.G.t = T + 5 * 6e4; x.g.tick(); assert.equal(x.sent.length, 1); assert.ok(x.sent[0].t - (T + 7 * 6e4) < 3000); const n = await ph.open(x.sent[0].o.payload); assert.equal(n.title, 'Show'); assert.match(n.body, /Season 1 has started: S01 E01$/); assert.equal(n.id, 'tv1');
   const r = x.post('pull'); r.state.items.tv1.eps.push({ s: 1, n: 2, name: 'E2', at: iso(x.G.t + 3 * 6e4) }); r.state.items.tv1.updated++; rev = x.post('push', { rev: r.rev, state: r.state }).rev; x.g.tick(); assert.equal(x.sent.length, 2);
   // saving in the gap between an episode coming out and the clock running must not lose it
   const q = x.post('pull'); q.state.items.tv1.eps.push({ s: 1, n: 3, name: 'E3', at: iso(x.G.t + 6 * 6e4) }); let z = x.post('push', { rev: q.rev, state: q.state }); x.G.t += 7 * 6e4; z = x.post('push', { rev: z.rev, state: q.state }); x.g.tick(); assert.equal(x.sent.length, 3); x.G.t += 3e5; x.g.tick(); assert.equal(x.sent.length, 3);
@@ -89,11 +89,11 @@ test('the helper avoids syntax that Google cannot save', () => { const s = fs.re
 const PW = c => c.repeat(43), as = (x, k) => (d, o) => JSON.parse(x.g.doPost({ parameter: {}, postData: { contents: JSON.stringify({ k, do: d, ...o }) } }).t);
 const two = () => { const x = google(), any = as(x); x.post('account', { name: 'Owner', pass: PW('a') }); const code = x.post('invite').code, r = any('join', { code, name: 'sam', pass: PW('b'), email: 'sam@example.com' }); return { x, any, code, r, sam: as(x, r.token) }; };
 test('an old one-person helper keeps its link and library after the update', () => {
-  const x = google(); x.post('push', { rev: 0, state: lib([tv(1, 'Mine', []), 'watching']) }); assert.deepEqual(Object.keys(x.P).filter(k => /:/.test(k)), []); const r = x.post('pull'); assert.ok(r.state.items.tv1); assert.deepEqual(x.post('push', r).me, { v: 2, name: '', owner: true, email: '' });
+  const x = google(); x.post('push', { rev: 0, state: lib([tv(1, 'Mine', []), 'watching']) }); assert.deepEqual(Object.keys(x.P).filter(k => /:/.test(k)), []); const r = x.post('pull'); assert.ok(r.state.items.tv1); assert.deepEqual(x.post('push', r).me, { v: 3, name: '', owner: true, email: '' });
   x.post('account', { name: 'Owner', pass: PW('a') }); const l = as(x)('login', { name: ' OWNER ', pass: PW('a') }); assert.ok(as(x, l.token)('pull').state.items.tv1); assert.ok(!JSON.stringify(x.P).includes(PW('a')));
 });
 test('people cannot see or change each other\'s library', async () => {
-  const { x, any, code, r, sam } = two(); assert.deepEqual(r.me, { v: 2, name: 'sam', owner: false, email: 'sam@example.com' }); assert.match(any('join', { code, name: 'eve', pass: PW('c') }).error, /already used/);
+  const { x, any, code, r, sam } = two(); assert.deepEqual(r.me, { v: 3, name: 'sam', owner: false, email: 'sam@example.com' }); assert.match(any('join', { code, name: 'eve', pass: PW('c') }).error, /already used/);
   x.post('push', { rev: 0, state: lib([tv(1, 'Mine', []), 'watching']), cfg: { tmdb: 'tmdbkey' } }); assert.equal(sam('pull').state, null); sam('push', { rev: 0, state: lib([tv(2, 'Theirs', []), 'watching']) });
   assert.deepEqual(Object.keys(x.post('pull').state.items), ['tv1']); assert.deepEqual(Object.keys(sam('pull').state.items), ['tv2']); assert.equal(any('login', { name: 'sam', pass: PW('b') }).cfg.tmdb, 'tmdbkey');
   for (const c of ['invite', 'listPeople', 'removePerson']) assert.match(sam(c, { id: '' }).error, /Only the owner/); for (const k of [undefined, '', 'x', null, r.token.slice(1)]) assert.match(as(x, k)('pull').error, /no longer valid/);
@@ -139,8 +139,43 @@ test('reports find the right episode when services count seasons differently', (
 test('the tracker\'s reports are marked with their own dates, once, for the right person', () => {
   const { x, r, sam } = two(), T = x.G.t, send = (k, items) => JSON.parse(x.g.doPost({ parameter: { f: 'scrobble', k }, postData: { contents: JSON.stringify({ items }) } }).t); sam('push', { rev: 0, state: lib([tv(1, 'Show', [T - 9 * D, T - 8 * D]), 'plan'], [mv(2, 'Film', '2020-01-01'), 'plan']) }); x.post('push', { rev: 0, state: lib([tv(1, 'Show', [T - 9 * D]), 'plan']) });
   const ep = { service: 'Netflix', type: 'episode', title: 'Show', season: 1, episode: 2, at: T - 2 * D }, l = [ep, { service: 'Netflix', type: 'movie', title: 'Film', at: T - D }, { ...ep, episode: 40 }, { ...ep, title: 'Brand New' }, { ...ep, title: 'Brand New', episode: 1 }, {}];
-  assert.deepEqual(send(r.token, l).items, ['marked', 'marked', 'none', 'waiting', 'waiting', 'none']); const p = sam('pull'); assert.equal(p.state.items.tv1.seen['1x2'], T - 2 * D); assert.equal(p.state.items.tv1.list, 'watching'); assert.equal(p.state.items.mv2.list, 'done'); assert.deepEqual(send(r.token, [ep]).items, ['known']); assert.equal(sam('pull').rev, p.rev);
-  assert.deepEqual(x.post('pull').state.items.tv1.seen, {}); assert.match(send('x'.repeat(64), [ep]).error, /no longer valid/); const box = sam('push', p).inbox; assert.equal(new Set(box.map(q => q.ts)).size, 2);
+  assert.deepEqual(send(r.token, l).items, ['marked', 'marked', 'waiting', 'waiting', 'waiting', 'none']); const p = sam('pull'); assert.equal(p.state.items.tv1.seen['1x2'], T - 2 * D); assert.equal(p.state.items.tv1.list, 'watching'); assert.equal(p.state.items.mv2.list, 'done'); assert.deepEqual(send(r.token, [ep]).items, ['known']); assert.equal(sam('pull').rev, p.rev);
+  assert.deepEqual(x.post('pull').state.items.tv1.seen, {}); assert.match(send('x'.repeat(64), [ep]).error, /no longer valid/); const box = sam('push', p).inbox; assert.equal(new Set(box.map(q => q.ts)).size, 3);
+  assert.deepEqual(send(r.token, [{ ...ep, episode: 41, at: T - 20 * D }]).items, ['none']); // too old to be an episode that is not listed yet
+});
+test('an episode watched before it is listed is kept, then marked by itself', () => {
+  const x = google(), T = x.G.t, send = items => JSON.parse(x.g.doPost({ parameter: { f: 'scrobble', k: x.P.token }, postData: { contents: JSON.stringify({ items }) } }).t).items, s = lib([tv(1, 'Show', [T - 9 * D]), 'watching']); x.post('push', { rev: 0, state: s }); const at = T - 36e5;
+  assert.deepEqual(send([{ service: 'Netflix', type: 'episode', title: 'Show', season: 1, episode: 2, at }]), ['waiting']); const p = x.post('pull'); p.state.items.tv1.eps.push({ s: 1, n: 2, name: 'New', at: iso(T - 2 * D) }); p.state.items.tv1.updated++; assert.equal(x.post('push', p).inbox.length, 1);
+  assert.deepEqual(send([{ service: 'Netflix', type: 'episode', title: 'Other', season: 1, episode: 1, at }]), ['waiting']); const q = x.post('pull'); assert.equal(q.state.items.tv1.seen['1x2'], at); assert.equal(x.post('push', q).inbox.length, 1);
+});
+test('hundreds can wait, in any language, and nothing is dropped when it is full', () => {
+  const x = google(), T = x.G.t, send = l => JSON.parse(x.g.doPost({ parameter: { f: 'scrobble', k: x.P.token }, postData: { contents: JSON.stringify({ items: l }) } }).t); x.post('push', { rev: 0, state: lib() });
+  for (let n = 0; n < 10; n++) send(Array.from({ length: 40 }, (_, i) => ({ service: 'Netflix', type: 'episode', title: '提灯急行 నమస్తే ' + n + ' ' + i, season: 1, episode: i, name: '第' + i + '話', at: T - (n * 40 + i + 1) * 6e4 }))); const all = x.post('push', x.post('pull')).inbox;
+  assert.equal(all.length, 400); assert.ok(all.every(q => /提灯急行 నమస్తే/.test(q.title))); assert.match(send([{ type: 'movie', title: 'One more', at: T }]).error, /Nothing is lost/); x.post('clearInbox', { ts: all.slice(1).map(q => q.ts) }); assert.equal(x.post('push', x.post('pull')).inbox.length, 1); assert.ok(Object.keys(x.P).filter(k => /^inbox\d/.test(k)).length === 1);
+});
+test('a service that goes quiet is reported once, and again only after it worked', async () => {
+  const x = google(), ph = await phone(), beat = l => x.g.doPost({ parameter: { f: 'scrobble', k: x.P.token }, postData: { contents: JSON.stringify({ beat: l }) } }); x.post('push', { rev: 0, state: lib() }); x.post('pushSave', { sub: ph.sub }); const n0 = x.sent.length, told = () => x.sent.length - n0;
+  beat([{ name: 'Netflix', ok: true }, { name: 'Crunchyroll', ok: true }, { name: 'Bad', ok: true }]); x.G.t += 3 * D; beat([{ name: 'Crunchyroll', ok: true }, { name: 'Netflix', ok: false, why: 'Log in' }]); x.g.dailyEmail(); assert.equal(told(), 1); assert.match((await ph.open(x.sent[n0].o.payload)).title, /for Netflix$/); x.g.dailyEmail(); assert.equal(told(), 1);
+  assert.deepEqual(Object.keys(x.post('pull').beats), ['Netflix', 'Crunchyroll']); beat([{ name: 'Netflix', ok: true }]); x.G.t += 3 * D; x.g.dailyEmail(); assert.equal(told(), 2); x.post('forgetBeat', { name: 'Netflix' }); assert.deepEqual(Object.keys(x.post('pull').beats), ['Crunchyroll']);
+});
+test('one copy for each of the last 7 days, for each person', () => {
+  const { x, sam } = two(); x.post('push', { rev: 0, state: lib([tv(1, 'Mine', []), 'watching']) }); sam('push', { rev: 0, state: lib([tv(2, 'Theirs', []), 'watching']) });
+  for (let i = 0; i < 9; i++) { x.g.dailyEmail(); x.G.t += D; } const l = x.post('dailies').days; assert.equal(l.length, 7); assert.ok(l[0].day > l[6].day); assert.ok(x.post('daily', { slot: l[0].slot }).state.items.tv1); assert.ok(sam('daily', { slot: sam('dailies').days[0].slot }).state.items.tv2); assert.match(x.post('daily', { slot: '9' }).error, /no longer/);
+});
+test('Siri and the widget mark, undo and answer', () => {
+  const x = google(), T = x.G.t, say = q => x.g.doGet({ parameter: { f: 'say', k: x.P.token, q } }).t; x.post('push', { rev: 0, state: lib([tv(1, 'One Piece', [T - 9 * D, T - 8 * D, T - 7 * D]), 'watching']) });
+  assert.equal(say(''), 'Next is One Piece, episode 1.'); assert.match(say('I finished episode 2 of One Piece'), /^Marked One Piece, episode 2, and 1 earlier episode\. Next is episode 3\.$/); assert.deepEqual(Object.keys(x.post('pull').state.items.tv1.seen).sort(), ['1x1', '1x2']); assert.match(say('undo'), /Undone/); assert.deepEqual(x.post('pull').state.items.tv1.seen, {}); assert.match(say('undo'), /nothing to undo/);
+  let w = x.post('widget'); assert.equal(w.rows[0].key, '1x1'); w = x.post('widget', { tap: 'mark|tv1|1x1' }); assert.equal(w.rows[0].key, '1x2'); assert.equal(w.undo, 'One Piece'); w = x.post('widget', { tap: 'undo' }); assert.equal(w.rows[0].key, '1x1'); assert.equal(w.undo, ''); assert.equal(x.g.doGet({ parameter: { f: 'say', k: 'x', q: 'undo' } }).t.includes('One Piece'), false);
+});
+test('watch together shows only what both like', () => {
+  const { x, sam } = two(), c = { id: 'tv5', title: 'Kumo', kind: 'anime', img: 'https://evil.example/x.jpg' }, vote = v => ({ votes: [{ ...c, v }] }); x.post('push', { rev: 0, state: lib() }); sam('push', { rev: 0, state: lib() });
+  let r = x.post('together', vote(1)); assert.deepEqual([r.people, r.deck, r.matches], [['sam'], [], []]); r = sam('together'); assert.equal(r.deck.length, 1); assert.equal(r.deck[0].img, ''); assert.ok(!JSON.stringify(r).includes('Owner":')); r = sam('together', vote(1)); assert.equal(r.matches[0].who[0], 'owner'); assert.equal(x.post('together').matches.length, 1);
+  sam('together', vote(null)); assert.equal(x.post('together').matches.length, 0); sam('together', vote(0)); r = x.post('together'); assert.ok(!JSON.stringify(r).includes('sam"]}')); assert.equal(r.matches.length + r.deck.length, 0); assert.deepEqual(x.post('together', { votes: [{ id: '__proto__', v: 1 }] }).voted, ['tv5']);
+});
+test('a shared profile shows the chosen lists only, never ratings or dates', () => {
+  const x = google(), any = as(x), s = lib([tv(1, 'Seen it', [1]), 'done'], [tv(2, 'Now', [1]), 'watching'], [tv(3, 'Secret', [1]), 'dropped']); s.items.tv1.rating = 9; s.items.tv1.seen = { '1x1': 5 }; x.post('push', { rev: 0, state: s }); const id = x.post('share', { list: 'profile' }).id, p = any('shared', { id });
+  assert.equal(p.t, 'profile'); assert.deepEqual(Object.keys(p.lists), ['watching', 'plan', 'done']); assert.equal(p.lists.done[0].length, 5); assert.ok(!JSON.stringify(p).includes('Secret')); const r = x.post('pull'); r.state.settings.profile = ['dropped']; r.state.settings.updated = 9; x.post('push', r); x.G.t += 2e5; assert.deepEqual(Object.keys(any('shared', { id }).lists), ['dropped']);
+  const q = x.post('pull'); q.state.settings.privateProfile = true; q.state.settings.updated = 10; x.post('push', q); x.G.t += 2e5; assert.match(any('shared', { id }).error, /no longer shared/);
 });
 
 /* ---------- new seasons ---------- */

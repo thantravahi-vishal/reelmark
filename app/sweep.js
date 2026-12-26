@@ -202,7 +202,7 @@ function newlyOut(state, from, to) {
   schedule(state, from - DAY, to + DAY, FOLLOWED).forEach(x => { const t = outAt(x), k = x.ep ? epKey(x.ep) : 'm'; if (t > from && t <= to && !((x.it.added || 0) > t) && !(k in (x.it.seen || {}))) (by[x.it.id] = by[x.it.id] || []).push({ ...x, k: x.it.id + ':' + k }); });
   return Object.values(by).map(l => {
     const it = l[0].it, a = l[0].ep, z = l[l.length - 1].ep, name = titleOf(it, it.kind === 'anime' ? lang : 'en');
-    return { id: it.id, keys: l.map(x => x.k), title: name, body: !a ? 'The movie is out today' : l.length > 1 ? l.length + ' new episodes are out: ' + epLabel(a) + ' to ' + epLabel(z) : (a.n === 1 ? 'Season ' + a.s + ' has started: ' : 'New episode: ') + epLabel(a) + (a.name && !/^episode \d+$/i.test(a.name) ? ', ' + a.name : '') };
+    return { id: it.id, keys: l.map(x => x.k), title: name, body: !a ? 'The movie is out today' : l.length > 1 ? l.length + ' new episodes are out: ' + epLabel(a) + ' to ' + epLabel(z) : (a.n === 1 ? 'Season ' + a.s + ' has started: ' : 'New episode: ') + epLabel(a) + (epName(state, it, a) && !/^episode \d+$/i.test(a.name) ? ', ' + a.name : '') };
   });
 }
 const nextOut = (state, from) => { const x = schedule(state, from - DAY, Date.now() + 60 * DAY, FOLLOWED).map(outAt).filter(t => t > from); return x.reduce((a, t) => Math.min(a, t), Infinity); };

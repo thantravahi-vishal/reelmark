@@ -20,7 +20,6 @@ function readLibrary() { var t = file().getBlob().getDataAsString('UTF-8'); retu
 function writeLibrary(s) { file().setContent(JSON.stringify(s)); var r = rev() + 1; props().setProperty('rev', String(r)); return r; }
 function rev() { return +(props().getProperty('rev') || 0); }
 function locked(f) { var l = LockService.getScriptLock(); l.waitLock(25000); try { return f(); } finally { l.releaseLock(); } }
-function inbox(v) { if (v) { v = v.slice(-40); while (JSON.stringify(v).length > 6000) v.shift(); props().setProperty('inbox', JSON.stringify(v)); } return JSON.parse(props().getProperty('inbox') || '[]'); }
 
 function startTimers() {
   ScriptApp.getProjectTriggers().forEach(function (x) { ScriptApp.deleteTrigger(x); });
@@ -44,6 +43,7 @@ function doGet(e) {
   if (!q.k) return firstOpen();
   if (!allowed(q.k)) return json({ error: 'This helper link is no longer valid.' });
   if (q.f === 'scrobble') return json(scrobble(q));
+  if (q.f === 'say') return ContentService.createTextOutput(say(q.q)).setMimeType(ContentService.MimeType.TEXT);
   var s = readLibrary() || newState(), now = Date.now();
   if (q.f === 'ical') return ContentService.createTextOutput(makeICS(s, now)).setMimeType(ContentService.MimeType.ICAL);
   if (q.f === 'rss') return ContentService.createTextOutput(makeRSS(s, now)).setMimeType(ContentService.MimeType.RSS);
@@ -63,9 +63,10 @@ function doPost(e) {
     }
     var b = JSON.parse(text); who = ''; if (b.do === 'login') return json(login(b)); if (b.do === 'join') return json(join(b)); if (b.do === 'shared') return json(shared(b));
     if (!allowed(b.k)) return json({ error: 'This helper link is no longer valid.' });
-    var f = { ping: function () { return { ok: true }; }, pull: function () { return locked(function () { return { rev: rev(), state: readLibrary() }; }); }, push: push, clearInbox: function (b) { return locked(function () { inbox(inbox().filter(function (x) { return b.ts.indexOf(x.ts) < 0; })); return { ok: true }; }); },
+    var f = { ping: function () { return { ok: true }; }, pull: function () { return locked(function () { return { rev: rev(), state: readLibrary(), beats: beats() }; }); }, push: push, clearInbox: function (b) { return locked(function () { inbox(inbox().filter(function (x) { return b.ts.indexOf(x.ts) < 0; })); return { ok: true }; }); },
       backup: function () { saveBackup(); return { ok: true }; }, note: function () { return JSON.parse(props().getProperty('note') || '{}'); }, pushSave: pushSave, pushDrop: pushDrop, pushTest: pushTest, malLogin: malLogin, malList: malList, malUpdate: malUpdate,
-      account: account, setEmail: setEmail, logoutOthers: logoutOthers, listPeople: listPeople, invite: invite, removePerson: removePerson, share: share, unshare: unshare }[b.do];
+      account: account, setEmail: setEmail, logoutOthers: logoutOthers, listPeople: listPeople, invite: invite, removePerson: removePerson, share: share, unshare: unshare,
+      widget: widget, forgetBeat: forgetBeat, dailies: dailies, daily: daily, together: together }[b.do];
     return json(f ? f(b) : { error: 'Unknown request.' });
   } catch (x) { return json({ error: String(x.message || x) }); }
 }
@@ -78,6 +79,7 @@ function push(b) {
   });
 }
 function scrobble(b) {
+  if (b.beat) return beat(b.beat);
   if (b.items) return { items: report(b.items.slice(0, 40)) }; // the browser tracker sends several at once
   var q = readScrobble(b); if (!q) return { ignored: true };
   var r = report([b])[0]; return r === 'waiting' ? { ok: true, waiting: q.title } : { ok: true, marked: q.title };
@@ -85,19 +87,22 @@ function scrobble(b) {
 /* Says for each viewing: marked, known (marked before), waiting (the app looks it up next time it opens) or none. */
 function report(list) {
   return locked(function () {
-    var s = readLibrary() || newState(), now = Date.now(), changed = false, wait = inbox();
+    var s = readLibrary() || newState(), now = Date.now(), changed = settle(s) > 0, wait = inbox(), had = wait.length;
+    if (had + list.length > WAIT_MAX) { if (changed) { writeLibrary(s); setNext(s); } throw new Error('Too much is waiting to be added. Open Reelmark once, then run this again. Nothing is lost.'); }
     var out = list.map(function (b) {
       var q = readScrobble(b); if (!q) return 'none';
       var at = +b.at > now - 400 * DAY && +b.at < now ? +b.at : now, it = findItem(s, q), old = it && JSON.stringify([it.seen, it.rewatches]);
       if (it && applyScrobble(s, q, at)) { if (JSON.stringify([it.seen, it.rewatches]) === old) return 'known'; changed = true; return 'marked'; }
-      if (it && b.service) return 'none'; // the title is there, but not this episode
+      if (it && (at < now - 14 * DAY || isMovie(it))) { if (b.service) return 'none'; } // too long ago to be an episode that is not listed yet
       q.ts = at; while (wait.some(function (x) { return x.ts === q.ts; })) q.ts++; wait.push(q); return 'waiting';
     });
-    if (changed) { writeLibrary(s); setNext(s); } inbox(wait); return out;
+    if (changed) { writeLibrary(s); setNext(s); } if (wait.length !== had) inbox(wait);
+    if (had < WAIT_WARN && wait.length >= WAIT_WARN) notify({ id: '', title: wait.length + ' viewings are waiting', body: 'Open Reelmark so it can add them.' }, true);
+    return out;
   });
 }
 
-function dailyEmail() { each(dayMail); }
+function dailyEmail() { each(dayBackup); each(watchBeats); each(dayMail); }
 function monthlyBackup() { each(function () { if (readLibrary()) saveBackup(); }); }
 function dayMail() {
   var s = readLibrary(); if (!s || s.settings.dailyEmail === false) return;
@@ -150,6 +155,86 @@ function malList() {
 function malUpdate(b) {
   b.items.forEach(function (x) { malFetch(MAL + '/anime/' + Number(x.id) + '/my_list_status', { method: 'patch', payload: { status: x.status, score: String(x.score), num_watched_episodes: String(x.eps) } }); Utilities.sleep(250); });
   return { ok: true };
+}
+
+/* ---------- viewings that are waiting: stored in several pieces, because Google allows 9 KB in each ---------- */
+var WAIT_MAX = 400, WAIT_WARN = 300;
+function ascii(t) { return t.replace(/[\u0080-\uffff]/g, function (c) { return '\\u' + ('000' + c.charCodeAt(0).toString(16)).slice(-4); }); }
+function inbox(v) {
+  var p = props(), n = +(p.getProperty('inboxN') || 0), i;
+  if (v) {
+    var parts = [], part = '', o = {}; v.slice(-WAIT_MAX).forEach(function (x) { var t = ascii(JSON.stringify(x)); if (part && part.length + t.length > 8000) { parts.push(part); part = ''; } part += (part ? ',' : '') + t; }); if (part) parts.push(part);
+    parts.forEach(function (t, k) { o['inbox' + k] = '[' + t + ']'; }); o.inboxN = String(parts.length); p.setProperties(o); for (i = parts.length; i < n; i++) p.deleteProperty('inbox' + i); p.deleteProperty('inbox'); return v;
+  }
+  var out = JSON.parse(p.getProperty('inbox') || '[]'); for (i = 0; i < n; i++) out = out.concat(JSON.parse(p.getProperty('inbox' + i) || '[]')); return out;
+}
+/* Marks what was waiting for an episode that is listed now. Call it inside the lock. */
+function settle(s) {
+  var l = inbox(), n = 0; if (!l.length) return 0;
+  var rest = l.filter(function (q) { if (!applyScrobble(s, q, q.ts)) return true; n++; return false; }); if (n) inbox(rest); return n;
+}
+
+/* ---------- is tracking still working? The iPhone script says how each service went, every time ---------- */
+function beats(v) { if (v) props().setProperty('beats', JSON.stringify(v)); return JSON.parse(props().getProperty('beats') || '{}'); }
+function beat(l) {
+  return locked(function () {
+    var b = beats(), now = Date.now();
+    (l || []).slice(0, 5).forEach(function (x) { if (!/^(Crunchyroll|Netflix|Prime)$/.test(x.name)) return; var o = b[x.name] || { ok: 0 }; o.at = now; if (x.ok) { o.ok = now; o.why = ''; delete o.told; } else { if (!o.ok && !o.since) o.since = now; o.why = String(x.why || '').slice(0, 200); } b[x.name] = o; });
+    beats(b); return { ok: true };
+  });
+}
+function forgetBeat(b) { return locked(function () { var l = beats(); delete l[b.name]; beats(l); return { beats: l }; }); }
+// One notification for each time it stops, not one a day.
+function watchBeats() {
+  var stale = locked(function () { var b = beats(), now = Date.now(), l = Object.keys(b).filter(function (k) { var x = b[k]; return !x.told && now - (x.ok || x.since || now) > 2 * DAY; }); l.forEach(function (k) { b[k].told = now; }); if (l.length) beats(b); return l; });
+  if (stale.length) notify({ id: '', title: 'Tracking has stopped for ' + stale.join(' and '), body: 'Nothing has arrived for 2 days. Open Scriptable and run Reelmark.' });
+}
+
+/* ---------- a copy for each of the last 7 days ---------- */
+function dayCopies(v) { if (v) props().setProperty('dailies', JSON.stringify(v)); return JSON.parse(props().getProperty('dailies') || '{}'); }
+function dayBackup() {
+  var s = readLibrary(); if (!s) return; var d = localDay(Date.now()), slot = String(new Date().getDay()), l = dayCopies(), text = JSON.stringify(s), f = null;
+  if (l[slot]) try { f = DriveApp.getFileById(l[slot].id); f.setContent(text); } catch (e) { f = null; }
+  if (!f) f = folder().createFile('reelmark-daily-' + (who ? person().name + '-' : '') + (+slot + 1) + '.json', text, 'application/json');
+  l[slot] = { id: f.getId(), day: d, n: Object.keys(s.items).length }; dayCopies(l);
+}
+function dailies() { var l = dayCopies(); return { days: Object.keys(l).map(function (k) { return { slot: k, day: l[k].day, n: l[k].n }; }).sort(function (a, b) { return a.day < b.day ? 1 : -1; }) }; }
+function daily(b) { var x = dayCopies()[String(b.slot)]; if (!x) throw new Error('That copy is no longer there.'); return { state: JSON.parse(DriveApp.getFileById(x.id).getBlob().getDataAsString('UTF-8')) }; }
+
+/* ---------- the widget and Siri ---------- */
+function widgetList(s) { var now = Date.now(), last = lastDid(); return { rows: nextRows(s, now, 8), undo: last && now - last.at < 6e5 ? last.say : '', site: props().getProperty('site') || '' }; }
+function lastDid(v) { if (v !== undefined) props().setProperty('did', JSON.stringify(v)); return JSON.parse(props().getProperty('did') || 'null'); }
+function remember(did, say) { did.keys = did.keys.slice(-600); lastDid({ at: Date.now(), did: did, say: say }); }
+function undoLast(s) { var l = lastDid(); if (!l || Date.now() - l.at > 36e5) return 'There is nothing to undo.'; var it = unmarkAll(s, l.did, Date.now()); lastDid(null); return it ? 'Undone. ' + it.title + ' is back to how it was.' : 'That title is no longer in your library.'; }
+function widget(b) { // one tap on the widget: mark or undo, then the new list
+  return locked(function () {
+    var s = readLibrary() || newState(), m = /^mark\|([\w-]+)\|(\d+x\d+|m)$/.exec(b.tap || '');
+    if (m && s.items[m[1]] && !(m[2] in currentSeen(s.items[m[1]]))) { var it = s.items[m[1]]; remember(markThrough(it, m[2], Date.now()), it.title); writeLibrary(s); setNext(s); }
+    if (b.tap === 'undo') { undoLast(s); writeLibrary(s); setNext(s); }
+    return widgetList(s);
+  });
+}
+function say(text) {
+  return locked(function () {
+    var s = readLibrary(); if (!s) return 'Your library is empty.'; var r = answer(s, text, Date.now());
+    if (r.undo) { var was = lastDid(); r.say = undoLast(s); if (was && !lastDid()) { writeLibrary(s); setNext(s); } } else if (r.did) { remember(r.did, r.say); writeLibrary(s); setNext(s); }
+    return r.say;
+  });
+}
+
+/* ---------- watch together: everyone swipes on their own, and only titles that two or more people like are shown with names ---------- */
+function roomFile() { var id = as('', function () { return props().getProperty('roomFile'); }); if (id) try { return DriveApp.getFileById(id); } catch (e) { } var f = folder().createFile('reelmark-together.json', '{}', 'application/json'); as('', function () { props().setProperty('roomFile', f.getId()); }); return f; }
+function cleanCard(c) { return { id: c.id, title: String(c.title || '').slice(0, 120), kind: KINDS[c.kind] ? c.kind : 'tv', year: +c.year || 0, img: /^https:\/\/(image\.tmdb\.org|static\.tvmaze\.com|cdn\.myanimelist\.net)\//.test(c.img || '') ? String(c.img).slice(0, 300) : '' }; }
+function together(b) {
+  return locked(function () {
+    var f = roomFile(), r = JSON.parse(f.getBlob().getDataAsString('UTF-8') || '{}'), votes = (b.votes || []).slice(0, 60), here = everyone(), my = who || 'owner', key = function (id) { return id || 'owner'; };
+    votes.forEach(function (v) { if (!/^(tv|mv|x)\d+$/.test(v.id || '')) return; var c = r[v.id] = r[v.id] || { c: cleanCard(v), v: {}, t: 0 }; if (v.v === null) delete c.v[my]; else c.v[my] = v.v ? 1 : 0; c.t = Date.now(); if (!Object.keys(c.v).length) delete r[v.id]; });
+    if (votes.length) { var ids = Object.keys(r); if (ids.length > 3000) ids.sort(function (a, b) { return r[a].t - r[b].t; }).slice(0, ids.length - 3000).forEach(function (k) { delete r[k]; }); f.setContent(JSON.stringify(r)); }
+    var names = {}; people().forEach(function (p) { names[key(p.id)] = p.name; }); if (!names.owner) names.owner = 'The owner';
+    var active = here.map(key), likes = function (x) { return active.filter(function (p) { return x.v[p] === 1; }); }, out = { people: active.filter(function (p) { return p !== my; }).map(function (p) { return names[p] || 'Someone'; }), deck: [], matches: [], voted: [] };
+    Object.keys(r).forEach(function (id) { var x = r[id], l = likes(x), mine = x.v[my]; if (mine !== undefined) out.voted.push(id); if (mine === 1 && l.length > 1) out.matches.push(Object.assign({ who: l.filter(function (p) { return p !== my; }).map(function (p) { return names[p] || 'Someone'; }), t: x.t }, x.c)); if (mine === undefined && l.length) out.deck.push(x.c); });
+    out.matches.sort(function (a, b) { return b.t - a.t; }); out.deck = out.deck.slice(0, 40); return out;
+  });
 }
 
 /* ---------- iPhone notifications (Web Push: RFC 8291 and 8292). Apps Script has no built-in for this, so the maths is here. ---------- */
@@ -305,7 +390,7 @@ function backgroundCheck() {
   var stop = Date.now() + 200e3, g = sweep(s, Date.now(), { tmdb: !!tmdbKey(), country: props().getProperty('country') || 'US', more: function () { return Date.now() < stop; } }), r = g.next();
   while (!r.done) r = g.next(ask(r.value));
   if (!r.value.done) props().setProperty('nextSweep', String(Date.now() + 36e5 * share)); // a big library carries on in an hour
-  var added = locked(function () { var now = readLibrary(), a = applySweep(now, r.value, Date.now()); writeLibrary(now); setNext(now); 
+  var added = locked(function () { var now = readLibrary(), a = applySweep(now, r.value, Date.now()); settle(now); writeLibrary(now); setNext(now); 
     var name = function (i) { return titleOf(i, i.kind === 'anime' ? now.settings.titleLang : 'en'); };
     var row = function (i, body) { return { id: i.id, title: name(i), body: body, img: i.img, network: i.network, mail: i.kind === 'anime' && now.settings.animeEmail !== false }; };
     return a.map(function (i) { return row(i, name(i) + ', the sequel to ' + titleOf(now.items[i.from], 'en') + (i.coming && i.coming.when ? ', expected ' + i.coming.when : '')); })
@@ -332,7 +417,7 @@ function ask(q) {
 
 /* ---------- people: each one has their own login, library, notifications and emails. The owner of this script is '' ---------- */
 var who = '', MAX_PEOPLE = 6;
-var SHARED = /^(folder|pushD|pushPub|waited|people|invites|shares|resetUntil|jwt .*|fail .*)$/; // everything else is kept apart for each person
+var SHARED = /^(folder|roomFile|pushD|pushPub|waited|people|invites|shares|resetUntil|jwt .*|fail .*)$/; // everything else is kept apart for each person
 function props() {
   var p = PropertiesService.getScriptProperties(), n = function (k) { return !who || SHARED.test(k) ? k : who + ':' + k; };
   return { getProperty: function (k) { return p.getProperty(n(k)); }, setProperty: function (k, v) { p.setProperty(n(k), v); }, deleteProperty: function (k) { p.deleteProperty(n(k)); },
@@ -356,7 +441,7 @@ function allowed(k) {
   who = ''; return false;
 }
 function tmdbKey() { return props().getProperty('tmdb') || as('', function () { return props().getProperty('tmdb'); }) || ''; }
-var VERSION = 2; // the app asks for the newest script when this is lower than it needs
+var VERSION = 3; // the app asks for the newest script when this is lower than it needs
 function about() { var p = person(); return { v: VERSION, name: p.name, owner: !who, email: who ? p.email || '' : '' }; }
 
 /* The app stretches the password before sending it, so this script never sees the password itself. */
@@ -442,7 +527,7 @@ const KINDS = { anime: 'Anime', movie: 'Movies', tv: 'TV' }; // in the order the
 
 function newState() {
   return { v: 1, items: {}, lists: {}, friends: {}, skipped: {}, deleted: {}, malSnap: {}, sequels: { checked: {}, added: {} }, sweptAt: 0,
-    settings: { name: '', titleLang: 'en', shareRatings: true, shareWatched: true, privateProfile: false, autoPaste: true, dailyEmail: true, animeEmail: true, updated: 0 } };
+    settings: { name: '', titleLang: 'en', shareRatings: true, shareWatched: true, privateProfile: false, autoPaste: true, dailyEmail: true, animeEmail: true, spoiler: true, updated: 0 } };
 }
 const isMovie = it => it.kind === 'movie';
 const epKey = e => e.s + 'x' + e.n;
@@ -451,14 +536,21 @@ const pad = n => String(n).padStart(2, '0');
 const epLabel = e => 'S' + pad(e.s) + ' E' + pad(e.n);
 const localDay = t => { const d = new Date(t); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
 const minutesOf = (it, e) => (e && e.rt) || it.runtime || (isMovie(it) ? 110 : it.kind === 'anime' ? 24 : 42);
+// Names of episodes you have not watched can give the story away, so they stay hidden unless you turn that off.
+const epName = (state, it, e) => !e || !e.name || (state.settings.spoiler !== false && !(epKey(e) in currentSeen(it)) && !(epKey(e) in (it.seen || {}))) ? '' : e.name;
 const titleOf = (it, lang) => (it.titles && it.titles[lang]) || it.title;
 
 /* ---------- progress ---------- */
 const activeRewatch = it => (it.rewatches || []).find(r => !r.end);
 const currentSeen = it => { const r = activeRewatch(it); return r ? r.seen : it.seen || {}; };
 const airedEps = (it, now) => (it.eps || []).filter(e => epTime(e) <= now);
+// Filler episodes you chose to skip do not count, unless you watched them anyway.
+function dueEps(it, now) {
+  const l = airedEps(it, now); if (!it.skipFill || !it.fill || !it.fill.k.length) return l;
+  const skip = new Set(it.fill.k), seen = currentSeen(it); return l.filter(e => !skip.has(epKey(e)) || epKey(e) in seen);
+}
 function nextEp(it, now) {
-  const seen = currentSeen(it), aired = airedEps(it, now);
+  const seen = currentSeen(it), aired = dueEps(it, now);
   // Continue after the furthest episode seen, then fall back to gaps left behind.
   let last = -1;
   aired.forEach((e, i) => { if (epKey(e) in seen) last = i; });
@@ -468,18 +560,43 @@ const upcomingEp = (it, now) => (it.eps || []).find(e => epTime(e) > now && epTi
 function progress(it, now) {
   const seen = currentSeen(it);
   if (isMovie(it)) return { seen: 'm' in seen ? 1 : 0, aired: 1, total: 1 };
-  const aired = airedEps(it, now);
+  const aired = dueEps(it, now);
   return { seen: aired.filter(e => epKey(e) in seen).length, aired: aired.length, total: (it.eps || []).length };
 }
 const isCaughtUp = (it, now) => { const p = progress(it, now); return p.aired > 0 && p.seen >= p.aired; };
 
 function touch(it, now) { it.updated = Math.max(now || Date.now(), (it.updated || 0) + 1); return it; }
+/* it.off remembers when a mark was taken away (the time) or put back (minus the time). Without it, combining two devices
+   could not tell "never marked here" from "unmarked here". */
+const offKey = (r, k) => (r ? r.start + ':' : '') + k;
+const allMarks = it => { const m = {}; if (!it) return m; for (const k in it.seen || {}) m[k] = 1; (it.rewatches || []).forEach(r => { m['rw' + r.start] = 1; for (const k in r.seen) m[offKey(r, k)] = 1; }); return m; };
+// `it` goes back to how it was: writes down which marks that takes away or puts back, compared with `cur`.
+function putBack(it, cur, now) {
+  const a = allMarks(it), b = allMarks(cur), off = Object.assign({}, cur && cur.off, it.off);
+  for (const k in b) if (!(k in a)) off[k] = now;
+  for (const k in a) if (!(k in b) || off[k] > 0) off[k] = -now;
+  it.off = off; return it;
+}
+// Everything watched on either copy, minus what was unmarked later.
+function joinMarks(win, lose) {
+  const off = Object.assign({}, lose.off); for (const k in win.off || {}) if (Math.abs(win.off[k]) >= Math.abs(off[k] || 0)) off[k] = win.off[k];
+  const join = (a, b, r) => { const o = Object.assign({}, a); for (const k in b || {}) if (!o[k]) o[k] = b[k]; for (const k in o) { const t = off[offKey(r, k)]; if (t > 0 && !(o[k] > t)) delete o[k]; } return o; };
+  const seen = join(win.seen, lose.seen, null), rws = {};
+  (win.rewatches || []).forEach(r => { rws[r.start] = r; });
+  (lose.rewatches || []).forEach(r => { const w = rws[r.start]; rws[r.start] = w ? { start: r.start, end: w.end || r.end, seen: join(w.seen, r.seen, r) } : r; });
+  const again = Object.values(rws).filter(r => !(off['rw' + r.start] > 0)).sort((a, b) => a.start - b.start), out = Object.assign({}, win, { seen });
+  if (again.length || win.rewatches) out.rewatches = again; if (Object.keys(off).length) out.off = off;
+  if (Object.keys(seen).some(k => !(k in (win.seen || {}))) && !activeRewatch(out) && out.list !== 'dropped') { // the other copy had watched more
+    if (isMovie(out) || (out.ended && isCaughtUp(out, out.updated || Date.now()))) out.list = 'done'; else if (!out.list || out.list === 'plan' || out.list === 'hold') out.list = 'watching';
+  }
+  return out;
+}
 function mark(it, keys, ts, now) {
   now = now || Date.now();
   const r = activeRewatch(it);
   it.seen = it.seen || {};
   const seen = r ? r.seen : it.seen;
-  keys.forEach(k => { if (!(k in seen)) seen[k] = ts; });
+  keys.forEach(k => { if (k in seen) return; seen[k] = ts; const o = offKey(r, k); if (it.off && it.off[o] > 0) it.off[o] = -now; });
   if (r) {
     if (isMovie(it) || isCaughtUp(it, now)) r.end = ts || now;
   } else if (isMovie(it) || (it.ended && isCaughtUp(it, now))) it.list = 'done';
@@ -488,7 +605,7 @@ function mark(it, keys, ts, now) {
 }
 function unmark(it, keys, now) {
   const r = activeRewatch(it), seen = r ? r.seen : it.seen || {};
-  keys.forEach(k => delete seen[k]);
+  now = now || Date.now(); keys.forEach(k => { if (!(k in seen)) return; delete seen[k]; (it.off = it.off || {})[offKey(r, k)] = now; });
   if (!r && it.list === 'done') it.list = Object.keys(seen).length ? 'watching' : 'plan';
   return touch(it, now);
 }
@@ -574,7 +691,16 @@ function listItems(state, l) {
 const POSTERS = { m: 'https://image.tmdb.org/t/p/w342/', z: 'https://static.tvmaze.com/uploads/images/' };
 const shortImg = u => { for (const k in POSTERS) if (String(u || '').indexOf(POSTERS[k]) === 0) return k + u.slice(POSTERS[k].length); return ''; };
 const fullImg = c => /^[mz][\w\/.-]+$/.test(c || '') && c.indexOf('..') < 0 ? POSTERS[c[0]] + c.slice(1) : '';
+// The profile page: whole watchlists. Only the ones ticked, and only names and posters.
+const PROFILE = ['watching', 'done', 'plan'];
+function sharedProfile(state) {
+  const card = i => [i.id, titleOf(i, i.kind === 'anime' ? state.settings.titleLang : 'en'), i.kind, i.year || 0, shortImg(i.img)], last = i => Math.max(i.added || 0, ...Object.values(i.seen || {})), on = state.settings.profile || PROFILE, lists = {};
+  Object.keys(STATUS).filter(k => on.includes(k)).forEach(k => { lists[k] = Object.values(state.items).filter(i => i.list === k).sort((a, b) => last(b) - last(a)).slice(0, 700).map(card); });
+  if (on.includes('fav')) lists.fav = Object.values(state.items).filter(i => i.fav && i.list).slice(0, 300).map(card);
+  return { v: 1, t: 'profile', name: state.settings.name || '', lists };
+}
 function sharedList(state, id) {
+  if (id === 'profile') return state.settings.privateProfile ? null : sharedProfile(state);
   const l = id === 'favourites' ? { name: 'Favourites' } : state.lists[id]; if (!l) return null;
   const items = id === 'favourites' ? Object.values(state.items).filter(i => i.fav && i.list) : listItems(state, l);
   return { v: 1, t: 'list', name: l.name, note: l.note || '', by: state.settings.name || '', items: items.slice(0, 500).map(i => [i.id, titleOf(i, i.kind === 'anime' ? state.settings.titleLang : 'en'), i.kind, i.year || 0, shortImg(i.img)]) };
@@ -593,7 +719,7 @@ function mergeStates(a, b) {
       const lose = win === cur ? src[id] : cur;
       // Your marks come from the copy you changed last; episode dates and other facts from the copy that was refreshed last.
       if (lose && part === 'items' && (lose.fetched || 0) > (win.fetched || 0)) { win = Object.assign({}, win); CATALOGUE.forEach(k => { if (lose[k] !== undefined) win[k] = lose[k]; }); }
-      out[part][id] = win;
+      out[part][id] = lose && part === 'items' ? joinMarks(win, lose) : win;
     }
     for (const id in out[part]) if (dead[id] >= (out[part][id].updated || 0)) delete out[part][id];
   }
@@ -631,7 +757,7 @@ function makeICS(state, now) {
   const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Reelmark//EN', 'CALSCALE:GREGORIAN', 'X-WR-CALNAME:Reelmark', 'REFRESH-INTERVAL;VALUE=DURATION:PT12H', 'X-PUBLISHED-TTL:PT12H'];
   const lang = state.settings.titleLang;
   schedule(state, now - 14 * DAY, now + 365 * DAY).forEach(x => {
-    const name = titleOf(x.it, lang) + (x.ep ? ' ' + epLabel(x.ep) + (x.ep.name ? ': ' + x.ep.name : '') : ' (release)');
+    const name = titleOf(x.it, lang) + (x.ep ? ' ' + epLabel(x.ep) + (epName(state, x.it, x.ep) ? ': ' + x.ep.name : '') : ' (release)');
     L.push('BEGIN:VEVENT', 'UID:' + x.it.id + (x.ep ? '-' + epKey(x.ep) : '') + '@reelmark', 'DTSTAMP:' + icsStamp(now));
     if (x.allDay) { const d = (x.ep ? x.ep.at : x.it.premiered).slice(0, 10), n = new Date(Date.parse(d + 'T00:00:00Z') + DAY).toISOString().slice(0, 10);
       L.push('DTSTART;VALUE=DATE:' + d.replace(/-/g, ''), 'DTEND;VALUE=DATE:' + n.replace(/-/g, '')); }
@@ -754,7 +880,7 @@ function malApply(state, plan, now) {
     const it = state.items[p.item]; if (!it) return;
     const keys = isMovie(it) ? ['m'] : (it.eps || []).filter(e => e.s === p.season).map(epKey), seen = it.seen = it.seen || {};
     keys.slice(0, p.eps).forEach(k => { if (!(k in seen)) seen[k] = now; });
-    keys.slice(p.eps).forEach(k => delete seen[k]);
+    keys.slice(p.eps).forEach(k => { if (k in seen) { delete seen[k]; (it.off = it.off || {})[k] = now; } });
     if (p.score) it.rating = p.score;
     const back = { on_hold: 'hold', dropped: 'dropped', watching: 'watching', plan_to_watch: 'plan' }[p.status];
     if (back && Object.keys(it.mal).length === 1) it.list = back;
@@ -1012,8 +1138,133 @@ function newlyOut(state, from, to) {
   schedule(state, from - DAY, to + DAY, FOLLOWED).forEach(x => { const t = outAt(x), k = x.ep ? epKey(x.ep) : 'm'; if (t > from && t <= to && !((x.it.added || 0) > t) && !(k in (x.it.seen || {}))) (by[x.it.id] = by[x.it.id] || []).push({ ...x, k: x.it.id + ':' + k }); });
   return Object.values(by).map(l => {
     const it = l[0].it, a = l[0].ep, z = l[l.length - 1].ep, name = titleOf(it, it.kind === 'anime' ? lang : 'en');
-    return { id: it.id, keys: l.map(x => x.k), title: name, body: !a ? 'The movie is out today' : l.length > 1 ? l.length + ' new episodes are out: ' + epLabel(a) + ' to ' + epLabel(z) : (a.n === 1 ? 'Season ' + a.s + ' has started: ' : 'New episode: ') + epLabel(a) + (a.name && !/^episode \d+$/i.test(a.name) ? ', ' + a.name : '') };
+    return { id: it.id, keys: l.map(x => x.k), title: name, body: !a ? 'The movie is out today' : l.length > 1 ? l.length + ' new episodes are out: ' + epLabel(a) + ' to ' + epLabel(z) : (a.n === 1 ? 'Season ' + a.s + ' has started: ' : 'New episode: ') + epLabel(a) + (epName(state, it, a) && !/^episode \d+$/i.test(a.name) ? ', ' + a.name : '') };
   });
 }
 const nextOut = (state, from) => { const x = schedule(state, from - DAY, Date.now() + 60 * DAY, FOLLOWED).map(outAt).filter(t => t > from); return x.reduce((a, t) => Math.min(a, t), Infinity); };
+
+/* Reelmark helpers: what to watch, by voice, by time and by plan. Pure logic, no screen or network code.
+   The app and the Google helper both use it. */
+
+/* ---------- what is next, in the order the app shows it: anime, movies, TV, then fewest left ---------- */
+const kindOrder = i => Object.keys(KINDS).indexOf(i.kind);
+const leftNow = (i, now) => { const p = progress(i, now); return p.aired - p.seen; };
+function upNext(state, now) {
+  const all = Object.values(state.items).filter(i => i.list), last = i => Math.max(i.added || 0, ...Object.values(currentSeen(i)));
+  const up = all.filter(i => !isMovie(i) && (i.list === 'watching' || activeRewatch(i))).map(i => ({ i, e: nextEp(i, now) })).filter(x => x.e).sort((a, b) => last(b.i) - last(a.i));
+  return [...up, ...all.filter(i => isMovie(i) && activeRewatch(i)).map(i => ({ i }))].sort((a, b) => leftNow(a.i, now) - leftNow(b.i, now)).sort((a, b) => kindOrder(a.i) - kindOrder(b.i));
+}
+// Earlier episodes that are out and not marked. Marking one marks these too.
+function earlierKeys(it, keys, now) {
+  const seen = currentSeen(it), all = it.eps || [], skip = new Set(it.skipFill && it.fill ? it.fill.k : []), last = Math.max(...keys.map(k => all.findIndex(e => epKey(e) === k)));
+  return all.slice(0, Math.max(0, last)).filter(e => epTime(e) <= now && !(epKey(e) in seen) && !keys.includes(epKey(e)) && !skip.has(epKey(e))).map(epKey);
+}
+function markThrough(it, key, now) {
+  const was = it.list, before = isMovie(it) ? [] : earlierKeys(it, [key], now), had = key in currentSeen(it);
+  if (before.length) mark(it, before, 0, now); mark(it, [key], now, now);
+  return { id: it.id, was, keys: had ? before : before.concat([key]) };
+}
+function unmarkAll(state, did, now) { const it = state.items[did.id]; if (!it) return null; unmark(it, did.keys, now); if (did.was) it.list = did.was; return touch(it, now); }
+/* Rows for the Home Screen widget. */
+function nextRows(state, now, max) {
+  return upNext(state, now).slice(0, max || 8).map(x => ({ id: x.i.id, title: titleOf(x.i, x.i.kind === 'anime' ? state.settings.titleLang : 'en'), kind: x.i.kind, key: x.e ? epKey(x.e) : 'm', label: x.e ? epLabel(x.e) : 'Movie', name: epName(state, x.i, x.e), left: x.e ? leftNow(x.i, now) : 1, img: x.i.img || '' }));
+}
+
+/* ---------- by voice ---------- */
+const NUMBER = { zero: 0, one: 1, first: 1, two: 2, second: 2, three: 3, third: 3, four: 4, fourth: 4, five: 5, fifth: 5, six: 6, sixth: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
+const NUM = '(\\d+|(?:(?:' + Object.keys(NUMBER).join('|') + '|hundred|and)\\b\\s*)+)';
+function spokenNumber(t) {
+  t = String(t || '').trim(); if (/^\d+$/.test(t)) return +t; let n = 0, ok = false;
+  t.split(/\s+/).forEach(w => { if (w === 'hundred') { n = (n || 1) * 100; ok = true; } else if (w in NUMBER) { n += NUMBER[w]; ok = true; } }); return ok ? n : null;
+}
+const pairs = t => { const m = {}; t = ' ' + t + ' '; for (let i = 0; i < t.length - 1; i++) { const k = t.slice(i, i + 2); m[k] = (m[k] || 0) + 1; } return m; };
+function alike(a, b) { const x = pairs(a), y = pairs(b); let same = 0, all = 0; for (const k in x) { same += Math.min(x[k], y[k] || 0); all += x[k]; } for (const k in y) all += y[k]; return all ? 2 * same / all : 0; }
+// Which of your titles was meant, best first. Dictation misspells names, so close is good enough.
+function heard(state, said) {
+  const bare = t => plainTitle(t).replace(/^(the|a|an) /, ''), q = bare(said); if (!q) return [];
+  const score = n => { n = bare(n); if (!n) return 0; if (n === q) return 100; if (q.length > 3 && n.startsWith(q + ' ')) return 88; if (n.length > 3 && q.startsWith(n + ' ')) return 80; if (q.length > 3 && (' ' + n + ' ').includes(' ' + q + ' ')) return 74; const s = alike(n, q); return s > .62 ? s * 80 : 0; };
+  return Object.values(state.items).filter(i => i.list).map(i => ({ i, n: Math.max(0, ...[i.title, ...Object.values(i.titles || {})].map(t => score(t))) })).filter(x => x.n).map(x => ({ i: x.i, n: x.n + (x.i.list === 'watching' || activeRewatch(x.i) ? 6 : x.i.list === 'plan' ? 2 : 0) })).sort((a, b) => b.n - a.n);
+}
+const spoken = (e, it) => { const seasons = new Set((it.eps || []).map(x => x.s)); return (seasons.size > 1 ? 'season ' + e.s + ' ' : '') + 'episode ' + e.n; };
+/* Answers one spoken line. Marks what it says was finished, and returns { say, did } where did lets it be undone. */
+function answer(state, text, now) {
+  const lang = state.settings.titleLang === 'ja' ? 'en' : state.settings.titleLang, T1 = i => titleOf(i, i.kind === 'anime' ? lang : 'en');
+  let t = String(text || '').toLowerCase().replace(/[’‘]/g, "'").replace(/[.!?,]+(\s|$)/g, '$1').replace(/\s+/g, ' ').trim();
+  if (!t || /^(what'?s|what is|what do i|what should i|show me|tell me)?\s*(watch\s*)?(on |up |coming )?(next|watch next)\b/.test(t)) {
+    const l = upNext(state, now).slice(0, 3); if (!l.length) return { say: 'You are all caught up.' };
+    const one = x => T1(x.i) + (x.e ? ', ' + spoken(x.e, x.i) : ''); return { say: 'Next is ' + one(l[0]) + '.' + (l[1] ? ' Then ' + l.slice(1).map(one).join(', and ') + '.' : '') };
+  }
+  if (/^(undo|cancel|take (that|it) back)\b/.test(t)) return { undo: true };
+  t = t.replace(/^(hey |ok |okay )?(i |i've |i have |we |we've )?(just |already )?(finished|finish|watched|watch|completed|complete|seen|saw|done with|done|mark)\s+(watching )?/, '').replace(/\s+(as )?(watched|finished|done)$/, '');
+  let s = null, e = null, next = false; const take = (re, f) => { const m = t.match(re); if (m) { const v = spokenNumber(m[1]); if (v != null) { f(v); t = (t.slice(0, m.index) + ' ' + t.slice(m.index + m[0].length)).replace(/\s+/g, ' ').trim(); return true; } } return false; };
+  take(new RegExp('\\bs(\\d+)\\s*(?=e\\d)'), v => { s = v; }); take(new RegExp('\\bseason ' + NUM), v => { s = v; });
+  take(new RegExp('\\b(?:episode|episodes|ep|e|number)\\s*' + NUM), v => { e = v; }) || take(/\be(\d+)\b/, v => { e = v; });
+  if (e == null && /\b(the )?(next|latest|new) (episode|one)\b/.test(t)) { next = true; t = t.replace(/\b(the )?(next|latest|new) (episode|one)\b/, ' '); }
+  t = t.replace(/\s+/g, ' ').trim(); let was; do { was = t; t = t.replace(/^(and|of|from|in|on|the show|the movie|the film|the anime) /, '').replace(/ (of|from|in|on|and)$/, ''); } while (t !== was);
+  if (!t) return { say: 'Which title? Say, for example, episode 5 of One Piece.' };
+  const found = heard(state, t); if (!found.length) return { say: 'I could not find ' + t + ' in your library. Add it in Reelmark first.' };
+  const it = found[0].i; if (found[1] && found[0].n - found[1].n < 3 && found[0].n < 100) return { say: 'Did you mean ' + T1(it) + ', or ' + T1(found[1].i) + '? Say the full name.' };
+  if (isMovie(it)) { if ('m' in currentSeen(it)) return { say: T1(it) + ' is already marked as watched.' }; return { say: 'Marked ' + T1(it) + ' as watched.', did: markThrough(it, 'm', now) }; }
+  const out = airedEps(it, now), on = nextEp(it, now); let ep = null;
+  if (e == null) { if (s != null) { ep = out.filter(x => x.s === s).pop(); } else ep = on; if (!ep) return { say: 'You are caught up on ' + T1(it) + '.' }; }
+  else if (s != null) ep = out.find(x => x.s === s && x.n === e); else ep = (on && out.find(x => x.s === on.s && x.n === e)) || out.filter(x => x.n === e).pop() || out.filter(x => x.s > 0)[e - 1];
+  if (!ep) return { say: 'I could not find ' + (s != null ? 'season ' + s + ' ' : '') + 'episode ' + e + ' of ' + T1(it) + '. It may not be out yet.' };
+  if (epKey(ep) in currentSeen(it)) return { say: T1(it) + ', ' + spoken(ep, it) + ' is already marked.' };
+  const did = markThrough(it, epKey(ep), now), more = did.keys.length - 1, after = nextEp(it, now);
+  return { say: 'Marked ' + T1(it) + ', ' + spoken(ep, it) + (more ? ', and ' + more + ' earlier ' + (more === 1 ? 'episode' : 'episodes') : '') + '.' + (after ? ' Next is ' + spoken(after, it) + '.' : ' You are caught up.'), did };
+}
+
+/* ---------- tonight: one thing that fits the time and the mood ---------- */
+const MOODS = { any: ['Anything', []], light: ['Something light', ['Comedy', 'Family', 'Children', 'Music', 'Slice of Life', 'Food', 'Sports']], thrill: ['Edge of my seat', ['Action', 'Thriller', 'Crime', 'Horror', 'War']], feel: ['Feel something', ['Drama', 'Romance']], wonder: ['Another world', ['Fantasy', 'Science-Fiction', 'Sci-Fi', 'Adventure', 'Supernatural', 'Mystery']] };
+function tonight(state, minutes, mood, now, kind) {
+  const want = (MOODS[mood] || MOODS.any)[1], taste = tasteOf(state), out = [], day = localDay(now);
+  for (const i of Object.values(state.items)) {
+    if (!['watching', 'plan'].includes(i.list) && !activeRewatch(i)) continue; if (kind && i.kind !== kind) continue;
+    const e = isMovie(i) ? null : nextEp(i, now); if (isMovie(i) ? 'm' in currentSeen(i) || (i.premiered || '9') > day : !e) continue;
+    const m = minutesOf(i, e); if (m > minutes + 5) continue; const g = i.genres || [], hit = want.filter(x => g.includes(x)).length; if (want.length && !hit) continue;
+    const fits = e ? Math.max(1, Math.min(leftNow(i, now), Math.floor((minutes + 5) / m))) : 1, used = Math.min(1, m * fits / minutes), started = i.list === 'watching' && Object.keys(currentSeen(i)).length > 0, fresh = e && epTime(e) > now - 7 * DAY;
+    const why = fresh ? 'A new episode came out this week' : started ? 'You are partway through it' : i.siteRating >= 8 ? 'Rated ' + i.siteRating.toFixed(1) + ' and waiting on your list' : 'It is waiting on your list';
+    out.push({ i, e, m, fits, why, n: used * 3 + hit + (started ? 1.5 : 0) + (fresh ? 1 : 0) + ((i.siteRating || 6.5) - 6.5) * .8 + (i.fav ? 1 : 0) + (g.length ? g.reduce((a, x) => a + (taste[x] || 0), 0) / g.length : 0) });
+  }
+  return out.sort((a, b) => b.n - a.n || (a.i.id < b.i.id ? -1 : 1));
+}
+
+/* ---------- catching up in time for the next season or episode ---------- */
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+// Dates of announced seasons come as "Jan 10, 2027" or "Jan 2027". Without a day, the first of the month is the safe guess.
+function whenDate(t) { const m = String(t || '').match(/\b([a-z]{3})[a-z]*\.?\s+(?:(\d{1,2}),?\s+)?(\d{4})\b/i), n = m ? MONTHS.indexOf(m[1].toLowerCase()) : -1; return n < 0 ? 0 : +new Date(+m[3], n, +(m[2] || 1), 12); }
+function catchUp(it, now) {
+  if (isMovie(it)) return null; const seen = currentSeen(it), l = dueEps(it, now).filter(e => !(epKey(e) in seen)); if (l.length < 3) return null;
+  const minutes = l.reduce((a, e) => a + minutesOf(it, e), 0), up = upcomingEp(it, now), date = up ? epTime(up) : it.coming ? whenDate(it.coming.when) : 0, days = date > now ? Math.floor((date - now) / DAY) : 0;
+  return { left: l.length, minutes, date: days >= 1 ? date : 0, what: up ? (up.n === 1 ? 'season ' + up.s + ' starts' : epLabel(up) + ' airs') : 'the new season is expected', perDay: days >= 1 ? Math.ceil(l.length / days) : 0 };
+}
+const finishBy = (left, perDay, now) => now + (Math.ceil(left / perDay) - 1) * DAY;
+
+/* ---------- going back to an earlier copy ----------
+   Every title is stamped as changed now, so the copy wins on all your devices. */
+function rollBack(state, copy, now) {
+  const s = Object.assign(newState(), JSON.parse(JSON.stringify(copy))); s.deleted = Object.assign({}, state.deleted, s.deleted);
+  for (const id in s.items) { putBack(s.items[id], state.items[id], now); s.items[id].updated = Math.max(now, ((state.items[id] || {}).updated || 0) + 1); delete s.deleted[id]; }
+  for (const part of ['lists', 'friends']) { for (const id in s[part]) { s[part][id].updated = Math.max(now, ((state[part][id] || {}).updated || 0) + 1); delete s.deleted[id]; } for (const id in state[part]) if (!s[part][id]) s.deleted[id] = Math.max(now, state[part][id].updated || 0); }
+  for (const id in state.items) if (!s.items[id]) s.deleted[id] = Math.max(now, state.items[id].updated || 0);
+  s.settings.updated = now; return s;
+}
+
+/* ---------- filler ----------
+   MyAnimeList numbers episodes from 1 inside each of its entries. An entry covers its season, and the ones after it that have no entry of their own. */
+function fillerKeys(it, entries) {
+  const out = { k: [], r: [] }, starts = Object.keys(it.mal || {}).filter(s => it.mal[s]).map(Number).sort((a, b) => a - b);
+  starts.forEach((s, n) => { const l = (it.eps || []).filter(e => e.s >= s && (starts[n + 1] === undefined || e.s < starts[n + 1])), rows = entries[it.mal[s]] || []; if (rows.length > l.length + 3) return; // numbered differently, so nothing can be said for sure
+    rows.forEach(x => { const e = l[x.n - 1]; if (e && x.filler) out.k.push(epKey(e)); else if (e && x.recap) out.r.push(epKey(e)); }); });
+  return out;
+}
+
+/* ---------- which subscription is worth it ----------
+   where: { title id: [names of services that include it] } */
+function worth(state, where, now) {
+  const by = {}, get = n => by[n] = by[n] || { name: n, plan: 0, only: 0, watching: 0, minutes: 0, titles: [] }, mins = {};
+  events(state).forEach(e => { if (e.ts > now - 90 * DAY) mins[e.it.id] = (mins[e.it.id] || 0) + e.min; });
+  for (const id in where) { const i = state.items[id], l = where[id]; if (!i) continue; l.forEach(n => { const x = get(n); if (i.list === 'plan') { x.plan++; if (l.length === 1) x.only++; x.titles.push(id); } if (i.list === 'watching') x.watching++; x.minutes += mins[id] || 0; }); }
+  return Object.values(by).sort((a, b) => (b.plan + b.watching * 2) - (a.plan + a.watching * 2) || b.minutes - a.minutes);
+}
 

@@ -6,7 +6,7 @@ const KINDS = { anime: 'Anime', movie: 'Movies', tv: 'TV' }; // in the order the
 
 function newState() {
   return { v: 1, items: {}, lists: {}, friends: {}, skipped: {}, deleted: {}, malSnap: {}, sequels: { checked: {}, added: {} }, sweptAt: 0,
-    settings: { name: '', titleLang: 'en', shareRatings: true, shareWatched: true, privateProfile: false, autoPaste: true, dailyEmail: true, animeEmail: true, updated: 0 } };
+    settings: { name: '', titleLang: 'en', shareRatings: true, shareWatched: true, privateProfile: false, autoPaste: true, dailyEmail: true, animeEmail: true, spoiler: true, updated: 0 } };
 }
 const isMovie = it => it.kind === 'movie';
 const epKey = e => e.s + 'x' + e.n;
@@ -15,14 +15,21 @@ const pad = n => String(n).padStart(2, '0');
 const epLabel = e => 'S' + pad(e.s) + ' E' + pad(e.n);
 const localDay = t => { const d = new Date(t); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
 const minutesOf = (it, e) => (e && e.rt) || it.runtime || (isMovie(it) ? 110 : it.kind === 'anime' ? 24 : 42);
+// Names of episodes you have not watched can give the story away, so they stay hidden unless you turn that off.
+const epName = (state, it, e) => !e || !e.name || (state.settings.spoiler !== false && !(epKey(e) in currentSeen(it)) && !(epKey(e) in (it.seen || {}))) ? '' : e.name;
 const titleOf = (it, lang) => (it.titles && it.titles[lang]) || it.title;
 
 /* ---------- progress ---------- */
 const activeRewatch = it => (it.rewatches || []).find(r => !r.end);
 const currentSeen = it => { const r = activeRewatch(it); return r ? r.seen : it.seen || {}; };
 const airedEps = (it, now) => (it.eps || []).filter(e => epTime(e) <= now);
+// Filler episodes you chose to skip do not count, unless you watched them anyway.
+function dueEps(it, now) {
+  const l = airedEps(it, now); if (!it.skipFill || !it.fill || !it.fill.k.length) return l;
+  const skip = new Set(it.fill.k), seen = currentSeen(it); return l.filter(e => !skip.has(epKey(e)) || epKey(e) in seen);
+}
 function nextEp(it, now) {
-  const seen = currentSeen(it), aired = airedEps(it, now);
+  const seen = currentSeen(it), aired = dueEps(it, now);
   // Continue after the furthest episode seen, then fall back to gaps left behind.
   let last = -1;
   aired.forEach((e, i) => { if (epKey(e) in seen) last = i; });
@@ -32,18 +39,43 @@ const upcomingEp = (it, now) => (it.eps || []).find(e => epTime(e) > now && epTi
 function progress(it, now) {
   const seen = currentSeen(it);
   if (isMovie(it)) return { seen: 'm' in seen ? 1 : 0, aired: 1, total: 1 };
-  const aired = airedEps(it, now);
+  const aired = dueEps(it, now);
   return { seen: aired.filter(e => epKey(e) in seen).length, aired: aired.length, total: (it.eps || []).length };
 }
 const isCaughtUp = (it, now) => { const p = progress(it, now); return p.aired > 0 && p.seen >= p.aired; };
 
 function touch(it, now) { it.updated = Math.max(now || Date.now(), (it.updated || 0) + 1); return it; }
+/* it.off remembers when a mark was taken away (the time) or put back (minus the time). Without it, combining two devices
+   could not tell "never marked here" from "unmarked here". */
+const offKey = (r, k) => (r ? r.start + ':' : '') + k;
+const allMarks = it => { const m = {}; if (!it) return m; for (const k in it.seen || {}) m[k] = 1; (it.rewatches || []).forEach(r => { m['rw' + r.start] = 1; for (const k in r.seen) m[offKey(r, k)] = 1; }); return m; };
+// `it` goes back to how it was: writes down which marks that takes away or puts back, compared with `cur`.
+function putBack(it, cur, now) {
+  const a = allMarks(it), b = allMarks(cur), off = Object.assign({}, cur && cur.off, it.off);
+  for (const k in b) if (!(k in a)) off[k] = now;
+  for (const k in a) if (!(k in b) || off[k] > 0) off[k] = -now;
+  it.off = off; return it;
+}
+// Everything watched on either copy, minus what was unmarked later.
+function joinMarks(win, lose) {
+  const off = Object.assign({}, lose.off); for (const k in win.off || {}) if (Math.abs(win.off[k]) >= Math.abs(off[k] || 0)) off[k] = win.off[k];
+  const join = (a, b, r) => { const o = Object.assign({}, a); for (const k in b || {}) if (!o[k]) o[k] = b[k]; for (const k in o) { const t = off[offKey(r, k)]; if (t > 0 && !(o[k] > t)) delete o[k]; } return o; };
+  const seen = join(win.seen, lose.seen, null), rws = {};
+  (win.rewatches || []).forEach(r => { rws[r.start] = r; });
+  (lose.rewatches || []).forEach(r => { const w = rws[r.start]; rws[r.start] = w ? { start: r.start, end: w.end || r.end, seen: join(w.seen, r.seen, r) } : r; });
+  const again = Object.values(rws).filter(r => !(off['rw' + r.start] > 0)).sort((a, b) => a.start - b.start), out = Object.assign({}, win, { seen });
+  if (again.length || win.rewatches) out.rewatches = again; if (Object.keys(off).length) out.off = off;
+  if (Object.keys(seen).some(k => !(k in (win.seen || {}))) && !activeRewatch(out) && out.list !== 'dropped') { // the other copy had watched more
+    if (isMovie(out) || (out.ended && isCaughtUp(out, out.updated || Date.now()))) out.list = 'done'; else if (!out.list || out.list === 'plan' || out.list === 'hold') out.list = 'watching';
+  }
+  return out;
+}
 function mark(it, keys, ts, now) {
   now = now || Date.now();
   const r = activeRewatch(it);
   it.seen = it.seen || {};
   const seen = r ? r.seen : it.seen;
-  keys.forEach(k => { if (!(k in seen)) seen[k] = ts; });
+  keys.forEach(k => { if (k in seen) return; seen[k] = ts; const o = offKey(r, k); if (it.off && it.off[o] > 0) it.off[o] = -now; });
   if (r) {
     if (isMovie(it) || isCaughtUp(it, now)) r.end = ts || now;
   } else if (isMovie(it) || (it.ended && isCaughtUp(it, now))) it.list = 'done';
@@ -52,7 +84,7 @@ function mark(it, keys, ts, now) {
 }
 function unmark(it, keys, now) {
   const r = activeRewatch(it), seen = r ? r.seen : it.seen || {};
-  keys.forEach(k => delete seen[k]);
+  now = now || Date.now(); keys.forEach(k => { if (!(k in seen)) return; delete seen[k]; (it.off = it.off || {})[offKey(r, k)] = now; });
   if (!r && it.list === 'done') it.list = Object.keys(seen).length ? 'watching' : 'plan';
   return touch(it, now);
 }
@@ -138,7 +170,16 @@ function listItems(state, l) {
 const POSTERS = { m: 'https://image.tmdb.org/t/p/w342/', z: 'https://static.tvmaze.com/uploads/images/' };
 const shortImg = u => { for (const k in POSTERS) if (String(u || '').indexOf(POSTERS[k]) === 0) return k + u.slice(POSTERS[k].length); return ''; };
 const fullImg = c => /^[mz][\w\/.-]+$/.test(c || '') && c.indexOf('..') < 0 ? POSTERS[c[0]] + c.slice(1) : '';
+// The profile page: whole watchlists. Only the ones ticked, and only names and posters.
+const PROFILE = ['watching', 'done', 'plan'];
+function sharedProfile(state) {
+  const card = i => [i.id, titleOf(i, i.kind === 'anime' ? state.settings.titleLang : 'en'), i.kind, i.year || 0, shortImg(i.img)], last = i => Math.max(i.added || 0, ...Object.values(i.seen || {})), on = state.settings.profile || PROFILE, lists = {};
+  Object.keys(STATUS).filter(k => on.includes(k)).forEach(k => { lists[k] = Object.values(state.items).filter(i => i.list === k).sort((a, b) => last(b) - last(a)).slice(0, 700).map(card); });
+  if (on.includes('fav')) lists.fav = Object.values(state.items).filter(i => i.fav && i.list).slice(0, 300).map(card);
+  return { v: 1, t: 'profile', name: state.settings.name || '', lists };
+}
 function sharedList(state, id) {
+  if (id === 'profile') return state.settings.privateProfile ? null : sharedProfile(state);
   const l = id === 'favourites' ? { name: 'Favourites' } : state.lists[id]; if (!l) return null;
   const items = id === 'favourites' ? Object.values(state.items).filter(i => i.fav && i.list) : listItems(state, l);
   return { v: 1, t: 'list', name: l.name, note: l.note || '', by: state.settings.name || '', items: items.slice(0, 500).map(i => [i.id, titleOf(i, i.kind === 'anime' ? state.settings.titleLang : 'en'), i.kind, i.year || 0, shortImg(i.img)]) };
@@ -157,7 +198,7 @@ function mergeStates(a, b) {
       const lose = win === cur ? src[id] : cur;
       // Your marks come from the copy you changed last; episode dates and other facts from the copy that was refreshed last.
       if (lose && part === 'items' && (lose.fetched || 0) > (win.fetched || 0)) { win = Object.assign({}, win); CATALOGUE.forEach(k => { if (lose[k] !== undefined) win[k] = lose[k]; }); }
-      out[part][id] = win;
+      out[part][id] = lose && part === 'items' ? joinMarks(win, lose) : win;
     }
     for (const id in out[part]) if (dead[id] >= (out[part][id].updated || 0)) delete out[part][id];
   }
@@ -195,7 +236,7 @@ function makeICS(state, now) {
   const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Reelmark//EN', 'CALSCALE:GREGORIAN', 'X-WR-CALNAME:Reelmark', 'REFRESH-INTERVAL;VALUE=DURATION:PT12H', 'X-PUBLISHED-TTL:PT12H'];
   const lang = state.settings.titleLang;
   schedule(state, now - 14 * DAY, now + 365 * DAY).forEach(x => {
-    const name = titleOf(x.it, lang) + (x.ep ? ' ' + epLabel(x.ep) + (x.ep.name ? ': ' + x.ep.name : '') : ' (release)');
+    const name = titleOf(x.it, lang) + (x.ep ? ' ' + epLabel(x.ep) + (epName(state, x.it, x.ep) ? ': ' + x.ep.name : '') : ' (release)');
     L.push('BEGIN:VEVENT', 'UID:' + x.it.id + (x.ep ? '-' + epKey(x.ep) : '') + '@reelmark', 'DTSTAMP:' + icsStamp(now));
     if (x.allDay) { const d = (x.ep ? x.ep.at : x.it.premiered).slice(0, 10), n = new Date(Date.parse(d + 'T00:00:00Z') + DAY).toISOString().slice(0, 10);
       L.push('DTSTART;VALUE=DATE:' + d.replace(/-/g, ''), 'DTEND;VALUE=DATE:' + n.replace(/-/g, '')); }
@@ -318,7 +359,7 @@ function malApply(state, plan, now) {
     const it = state.items[p.item]; if (!it) return;
     const keys = isMovie(it) ? ['m'] : (it.eps || []).filter(e => e.s === p.season).map(epKey), seen = it.seen = it.seen || {};
     keys.slice(0, p.eps).forEach(k => { if (!(k in seen)) seen[k] = now; });
-    keys.slice(p.eps).forEach(k => delete seen[k]);
+    keys.slice(p.eps).forEach(k => { if (k in seen) { delete seen[k]; (it.off = it.off || {})[k] = now; } });
     if (p.score) it.rating = p.score;
     const back = { on_hold: 'hold', dropped: 'dropped', watching: 'watching', plan_to_watch: 'plan' }[p.status];
     if (back && Object.keys(it.mal).length === 1) it.list = back;
@@ -372,4 +413,4 @@ function applyScrobble(state, q, ts) {
   return !e ? null : epKey(e) in currentSeen(it) ? it : mark(it, [epKey(e)], ts, Date.now());
 }
 
-if (typeof module !== 'undefined') module.exports = { bareTitle, reportedEp, sharedList, shortImg, fullImg, CATALOGUE, epLabel, schedule, progress, newState, nextEp, upcomingEp, progress, mark, unmark, startRewatch, events, stats, mergeStates, schedule, makeICS, makeListCSV, makeHistoryCSV, makeRSS, shareProfile, compareWith, rankRecs, malPlan, malApply, readScrobble, findItem, applyScrobble, matchesRules, listItems, sortItems, animeSeasons, plainTitle, epKey, epTime, isMovie, activeRewatch, titleOf, localDay, touch, seedsOf, isCaughtUp, streaks, DAY };
+if (typeof module !== 'undefined') module.exports = { sharedProfile, PROFILE, STATUS, epName, putBack, joinMarks, allMarks, dueEps, airedEps, activeRewatch, currentSeen, minutesOf, bareTitle, reportedEp, sharedList, shortImg, fullImg, CATALOGUE, epLabel, schedule, progress, newState, nextEp, upcomingEp, progress, mark, unmark, startRewatch, events, stats, mergeStates, schedule, makeICS, makeListCSV, makeHistoryCSV, makeRSS, shareProfile, compareWith, rankRecs, malPlan, malApply, readScrobble, findItem, applyScrobble, matchesRules, listItems, sortItems, animeSeasons, plainTitle, epKey, epTime, isMovie, titleOf, localDay, touch, seedsOf, isCaughtUp, streaks, DAY };

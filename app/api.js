@@ -134,10 +134,31 @@ const RealApi = (() => {
     return 0;
   }
   // Where a title streams in one country. TMDB passes on JustWatch's list; `season` narrows it when that season is known there.
-  async function watch(it, country, season) {
+  async function tdId(it) {
     let id = await tmdbId(it); const movie = isMovie(it);
     if (!id && !movie) { const r = await td('/search/tv', { query: it.title }), x = ((r && r.results) || []).find(x => [x.name, x.original_name].some(n => plainTitle(n) === plainTitle(it.title)) && (!it.year || !x.first_air_date || Math.abs(+x.first_air_date.slice(0, 4) - it.year) <= 1)); id = x ? x.id : 0; }
-    if (!id) return { known: false };
+    return id;
+  }
+  // The wide picture behind a title, and what is like it: the same kind first.
+  async function more(it) {
+    const id = await tdId(it), movie = isMovie(it); if (!id) return { wide: '', list: [] };
+    const r = await td((movie ? '/movie/' : '/tv/') + id, { append_to_response: 'recommendations,similar' }); if (!r) return { wide: '', list: [] };
+    const got = new Map(), cartoon = x => (x.genre_ids || []).includes(16) && x.original_language === 'ja', self = movie ? r.original_language === 'ja' && (r.genres || []).some(g => g.id === 16) : it.kind === 'anime';
+    const add = (l, ok) => ((l && l.results) || []).filter(x => x.id !== id && x.poster_path && ok(x)).forEach(x => { if (!got.has(x.id)) got.set(x.id, { ...(movie ? fromMovie(x) : fromTdTv(x)), same: cartoon(x) === self }); });
+    add(r.recommendations, () => true); add(r.similar, x => (x.vote_count || 0) >= 25 && (x.genre_ids || []).some(g => (it.genres || []).includes(GENRES[g])));
+    const all = [...got.values()], same = all.filter(x => x.same); return { wide: r.backdrop_path ? TMDB_IMG.replace(/w\d+$/, 'w780') + r.backdrop_path : '', list: (same.length > 3 ? same : [...same, ...all.filter(x => !x.same)]).slice(0, 18) };
+  }
+  // Which episodes MyAnimeList calls filler or recap, 100 at a time.
+  async function episodes(mal) { const out = []; for (let page = 1; page < 25; page++) { const r = await jkQuiet('/anime/' + mal + '/episodes?page=' + page); if (!r) break; out.push(...(r.data || []).map(x => ({ n: x.mal_id, filler: !!x.filler, recap: !!x.recap }))); if (!(r.pagination && r.pagination.has_next_page)) break; } return out; }
+  // What happened in each episode: TVmaze first, then TMDB for the ones it has no text for.
+  async function story(it, seasons) {
+    const out = {}; if (it.ids.tvmaze) ((await tm('/shows/' + it.ids.tvmaze + '/episodes')) || []).forEach(e => { const t = plainText(e.summary); if (t && e.number) out[e.season + 'x' + e.number] = t; });
+    const need = seasons.filter(s => (it.eps || []).some(e => e.s === s && !out[epKey(e)])).slice(-6);
+    if (need.length && key()) { const id = await tdId(it); if (id) (await Promise.all(need.map(s => td('/tv/' + id + '/season/' + s).catch(() => null)))).forEach((r, n) => ((r && r.episodes) || []).forEach(e => { const k = need[n] + 'x' + e.episode_number; if (e.overview && !out[k]) out[k] = e.overview; })); }
+    return out;
+  }
+  async function watch(it, country, season) {
+    const id = await tdId(it), movie = isMovie(it); if (!id) return { known: false };
     const base = (movie ? '/movie/' : '/tv/') + id, [all, one] = await Promise.all([td(base + '/watch/providers'), movie || !season ? null : td(base + '/season/' + season + '/watch/providers').catch(() => null)]);
     const pick = r => {
       const c = r && r.results && r.results[country]; if (!c) return [];
@@ -216,7 +237,7 @@ const RealApi = (() => {
   // Which season of which show each anime entry is. Read only while importing from Simkl; about 3.5 MB.
   const animeMap = async () => { const r = await fetch('https://raw.githubusercontent.com/Anime-Lists/anime-lists/master/anime-list-master.xml'); if (!r.ok) throw new Error('The anime season list did not answer.'); return r.text(); };
   const checkKey = async () => { await td('/configuration'); return true; };
-  return { get, search, find, fromUrl, animeTitles, recs, browse, today, theatres, ott, trending, newNext, season, seasonAlt, ask, watch, animeMap, checkKey, hasMovies: () => !!key(), genres: [...new Set(Object.values(GENRES))].sort() };
+  return { get, search, find, fromUrl, animeTitles, recs, browse, today, theatres, ott, trending, newNext, season, seasonAlt, ask, watch, more, episodes, story, animeMap, checkKey, hasMovies: () => !!key(), genres: [...new Set(Object.values(GENRES))].sort() };
 })();
 
 if (typeof module !== 'undefined') module.exports = { RealApi, joinFound, nameScore };

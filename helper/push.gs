@@ -152,7 +152,7 @@ function backgroundCheck() {
   var stop = Date.now() + 200e3, g = sweep(s, Date.now(), { tmdb: !!tmdbKey(), country: props().getProperty('country') || 'US', more: function () { return Date.now() < stop; } }), r = g.next();
   while (!r.done) r = g.next(ask(r.value));
   if (!r.value.done) props().setProperty('nextSweep', String(Date.now() + 36e5 * share)); // a big library carries on in an hour
-  var added = locked(function () { var now = readLibrary(), a = applySweep(now, r.value, Date.now()); writeLibrary(now); setNext(now); 
+  var added = locked(function () { var now = readLibrary(), a = applySweep(now, r.value, Date.now()); settle(now); writeLibrary(now); setNext(now); 
     var name = function (i) { return titleOf(i, i.kind === 'anime' ? now.settings.titleLang : 'en'); };
     var row = function (i, body) { return { id: i.id, title: name(i), body: body, img: i.img, network: i.network, mail: i.kind === 'anime' && now.settings.animeEmail !== false }; };
     return a.map(function (i) { return row(i, name(i) + ', the sequel to ' + titleOf(now.items[i.from], 'en') + (i.coming && i.coming.when ? ', expected ' + i.coming.when : '')); })
