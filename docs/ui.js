@@ -119,9 +119,23 @@ function label(it, e) {
   return !more && left > 1 && it.eps.some(x => epTime(x) > now() - 120 * DAY && epTime(x) <= now()) ? 'Binge ready' : '';
 }
 function years(it) { if (isMovie(it) || !eps(it).length) return it.year || ''; const last = Math.max(...it.eps.map(e => epTime(e)).filter(t => t && t < 9e15)), y = new Date(last).getFullYear(); return !it.year ? '' : !it.ended ? it.year + ' - Now' : y > it.year ? it.year + ' - ' + y : it.year; }
+/* Public ratings. TVmaze has none for many new shows, so those are looked up on TMDB, then MyAnimeList, and kept on this device for a week. */
+const RATES = 'reelmark-rates', rates = (() => { try { return JSON.parse(localStorage.getItem(RATES)) || {}; } catch (e) { return {}; } })(), rateQ = new Set(); let rating = 0;
+const rateOf = it => it.siteRating || (rates[it.id] || [])[0] || 0, stars = it => { const r = rateOf(it); if (!it.siteRating) askRate(it); return r ? h`<i class="star">★</i> ${r.toFixed(1)}` : ''; };
+function askRate(it) {
+  const old = rates[it.id]; if (!Api.score || !/^tv/.test(it.id) || rateQ.has(it.id) || (old && old[1] > now() - (old[0] ? 7 : 2) * DAY)) return; rateQ.add(it.id);
+  if (rating < 4) { rating++; setTimeout(nextRate, 300); }
+}
+async function nextRate() {
+  for (const id of rateQ) {
+    if (rateQ[id]) continue; rateQ[id] = true; const it = S.items[id] || temp[id];
+    try { if (it) { rates[id] = [await Api.score(it), now()]; localStorage.setItem(RATES, JSON.stringify(rates)); if (rates[id][0]) document.querySelectorAll('[data-rate-of="' + id + '"]').forEach(e => { e.innerHTML = put(stars(it)); }); } } catch (e) { } // tried again next time the app opens
+  }
+  rating--;
+}
 function face(it, o = {}) {
   const p = !isMovie(it) && it.list && eps(it).length ? progress(it, now()) : null, tag = o.label != null ? o.label : label(it);
-  return h`<span class="pw">${poster(it)}${tag ? h`<span class="tag">${tag}</span>` : ''}${o.count ? h`<span class="count">${o.count}</span>` : ''}<span class="ov"><span>${it.year || ''}${it.siteRating ? h` <i class="star">★</i> ${it.siteRating.toFixed(1)}` : ''}${it.list && it.rating ? h`<small>You ${it.rating}</small>` : ''}</span>${p && p.aired ? h`<span class="bar"><span class="meter"><i style="width:${p.seen / p.aired * 100}%"></i></span>${p.seen}/${p.aired}</span>` : ''}</span></span>`;
+  return h`<span class="pw">${poster(it)}${tag ? h`<span class="tag">${tag}</span>` : ''}${o.count ? h`<span class="count">${o.count}</span>` : ''}<span class="ov"><span><span data-rate-of="${it.id}">${stars(it)}</span>${it.list && it.rating ? h`<small>You ${it.rating}</small>` : ''}</span>${p && p.aired ? h`<span class="bar"><span class="meter"><i style="width:${p.seen / p.aired * 100}%"></i></span>${p.seen}/${p.aired}</span>` : ''}</span></span>`;
 }
 const tile = (it, note, o) => h`<a class="pc" href="#t-${it.id}">${face(it, o)}<b>${T(it)}</b><small>${note == null ? years(it) : note}</small></a>`;
 const row = (title, id, cards, see) => h`<div class="head"><h2>${title}</h2>${see || ''}</div><div class="shelf" id="${id}">${cards}</div>`;
@@ -363,10 +377,10 @@ function viewTitle(id) {
   const it = S.items[id] || temp[id];
   if (!it || (!it.fetched && !it.failed)) { load(id); if (!it) return h`<p class="wait">Loading…</p>`; }
   if (it.failed) return h`<div class="empty"><h3>This title did not load</h3><p>${it.failed}</p><button class="btn" data-do="reload" data-id="${id}">Try again</button></div>`;
-  titleMore(it); askFiller(it); const t = now(), p = progress(it, t), n = !isMovie(it) && nextEp(it, t), seen = currentSeen(it), rate = +it.siteRating, names = it.titles || {}, other = [names.romaji, names.en, it.title].find(x => x && x !== T(it)), count = eps(it).length;
+  titleMore(it); askFiller(it); const t = now(), p = progress(it, t), n = !isMovie(it) && nextEp(it, t), seen = currentSeen(it), rate = rateOf(it), names = it.titles || {}, other = [names.romaji, names.en, it.title].find(x => x && x !== T(it)), count = eps(it).length;
   const tool = (act, ic, label, on) => h`<span><button class="tool" data-do="${act}" data-id="${id}" aria-label="${label}" ${raw(on === undefined ? '' : 'aria-pressed="' + on + '"')}>${icon(ic)}</button><small>${label}</small></span>`;
-  const facts = [rate ? [h`${icon('star')}${rate.toFixed(1)}`, 'Public rating'] : null, !isMovie(it) && count ? [count, count === 1 ? 'Episode' : 'Episodes'] : null, it.runtime ? [isMovie(it) ? dur(it.runtime) : it.runtime + 'm', isMovie(it) ? 'Length' : 'Each'] : null].filter(Boolean);
-  return h`<div class="hero1"><div class="art1" id="art" data-id="${id}" aria-hidden="true">${art(it)}</div>${poster(it)}<h1>${T(it)}</h1>${other ? h`<p class="dim">${other}</p>` : ''}<p>${[it.year, isMovie(it) ? 'Movie' : KINDS[it.kind], isMovie(it) ? '' : it.ended ? 'Ended' : count ? 'Ongoing' : '', it.network].filter(Boolean).join(' · ')}</p>${it.genres && it.genres.length ? h`<p>${it.genres.slice(0, 4).join('  ·  ')}</p>` : ''}</div>
+  const facts = [rate ? [h`${icon('star')}${rate.toFixed(1)}`, 'Public rating'] : !isMovie(it) && !askRate(it) ? [h`<span data-rate-of="${id}">–</span>`, 'Public rating'] : null, !isMovie(it) && count ? [count, count === 1 ? 'Episode' : 'Episodes'] : null, it.runtime ? [isMovie(it) ? dur(it.runtime) : it.runtime + 'm', isMovie(it) ? 'Length' : 'Each'] : null].filter(Boolean);
+  return h`<div class="hero1"><div class="art1" id="art" data-id="${id}" aria-hidden="true">${art(it)}</div>${poster(it)}<h1>${T(it)}</h1>${other ? h`<p class="dim">${other}</p>` : ''}<p>${[years(it), isMovie(it) ? 'Movie' : KINDS[it.kind], isMovie(it) ? '' : it.ended ? 'Ended' : count ? 'Ongoing' : '', it.network].filter(Boolean).join(' · ')}</p>${it.genres && it.genres.length ? h`<p>${it.genres.slice(0, 4).join('  ·  ')}</p>` : ''}</div>
   <div class="facts"><button data-do="mynotes" data-id="${id}"><b class="${it.rating ? 'mine' : ''}">${it.rating ? h`${icon('star')}${it.rating}` : icon('star')}</b><small>${it.rating ? 'My rating' : 'Rate'}</small></button>${facts.map(([a, b]) => h`<span><b>${a}</b><small>${b}</small></span>`)}</div>
   ${nextCard(it, n, p, t)}
   <div class="tools">${tool('fav', 'heart', 'Favourite', !!it.fav)}${tool('tolist', 'plus', 'Add to list')}${tool('share', 'share', 'Share')}${tool('menu', 'more', 'More')}</div>

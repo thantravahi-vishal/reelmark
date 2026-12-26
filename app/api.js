@@ -157,6 +157,13 @@ const RealApi = (() => {
     if (need.length && key()) { const id = await tdId(it); if (id) (await Promise.all(need.map(s => td('/tv/' + id + '/season/' + s).catch(() => null)))).forEach((r, n) => ((r && r.episodes) || []).forEach(e => { const k = need[n] + 'x' + e.episode_number; if (e.overview && !out[k]) out[k] = e.overview; })); }
     return out;
   }
+  // A show's public rating, when TVmaze has none.
+  async function score(it) {
+    const r1 = n => Math.round((n || 0) * 10) / 10; let bad = null;
+    if (key()) try { const id = await tdId(it), r = id && await td('/tv/' + id, undefined, true); if (r && r.vote_count && r.vote_average) return r1(r.vote_average); } catch (e) { bad = e; }
+    const mal = Object.values(it.mal || {}).filter(Boolean).pop(); if (mal) { const r = await jkQuiet('/anime/' + mal); if (r && r.data && r.data.score) return r1(r.data.score); }
+    if (bad) throw bad; return 0;
+  }
   async function watch(it, country, season) {
     const id = await tdId(it), movie = isMovie(it); if (!id) return { known: false };
     const base = (movie ? '/movie/' : '/tv/') + id, [all, one] = await Promise.all([td(base + '/watch/providers'), movie || !season ? null : td(base + '/season/' + season + '/watch/providers').catch(() => null)]);
@@ -237,7 +244,7 @@ const RealApi = (() => {
   // Which season of which show each anime entry is. Read only while importing from Simkl; about 3.5 MB.
   const animeMap = async () => { const r = await fetch('https://raw.githubusercontent.com/Anime-Lists/anime-lists/master/anime-list-master.xml'); if (!r.ok) throw new Error('The anime season list did not answer.'); return r.text(); };
   const checkKey = async () => { await td('/configuration'); return true; };
-  return { get, search, find, fromUrl, animeTitles, recs, browse, today, theatres, ott, trending, newNext, season, seasonAlt, ask, watch, more, episodes, story, animeMap, checkKey, hasMovies: () => !!key(), genres: [...new Set(Object.values(GENRES))].sort() };
+  return { get, search, find, fromUrl, animeTitles, recs, browse, today, theatres, ott, trending, newNext, season, seasonAlt, ask, watch, more, score, episodes, story, animeMap, checkKey, hasMovies: () => !!key(), genres: [...new Set(Object.values(GENRES))].sort() };
 })();
 
 if (typeof module !== 'undefined') module.exports = { RealApi, joinFound, nameScore };
