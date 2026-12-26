@@ -250,7 +250,15 @@ async function nearSeasons() {
 }
 function fillNew() { const soon = !!ui.soon; fill('#newnext', () => cached('new' + soon, () => Api.newNext(soon)).then(l => soon === !!ui.soon ? l : cached('new' + !soon, () => Api.newNext(!soon))).then(kindOnly), x => { keep(x); return tile(owned(x) || x, x.premiered ? monthDay(x.premiered + 'T12:00') + ' · ' + (isMovie(x) ? 'Movie release' : 'Series premiere') : null); }); }
 function chartQuery() { const c = ui.charts, days = { week: 7, month: 30, year: 0 }[c.span], q = { kind: c.kind, sort: c.sort, genre: c.genre, year: c.year, page: c.page || 1 }; if (!c.year && c.span !== 'all') { q.from = days ? localDay(now() - days * DAY) : new Date().getFullYear() + '-01-01'; q.to = localDay(now()); } return q; }
-const owned = x => mine(x.id) || Object.values(S.items).find(i => i.list && !isMovie(i) && x.id[0] === 'x' && i.ids.tmdb === x.ids.tmdb);
+/* Is this title from TMDB one of yours? TVmaze and TMDB number shows differently, and the link between the two is only known once a title
+   has been opened, so names count too: the same name, not a film, and a first year at most one apart. */
+let nameBook = null;
+function byName(x) {
+  const n = Object.keys(S.items).length; if (!nameBook || nameBook.of !== S.items || nameBook.n !== n || nameBook.at < now() - 6e4) { const m = new Map(); Object.values(S.items).filter(i => !isMovie(i)).forEach(i => new Set([i.title, ...Object.values(i.titles || {})].filter(Boolean).map(plainTitle)).forEach(t => { if (t) m.set(t, [...(m.get(t) || []), i.id]); })); nameBook = { of: S.items, n, at: now(), m }; }
+  const names = [x.title, ...Object.values(x.titles || {})].filter(Boolean).map(plainTitle), year = x.premiered ? +x.premiered.slice(0, 4) : x.year;
+  for (const t of names) for (const id of nameBook.m.get(t) || []) { const i = S.items[id]; if (i && i.list && !(i.ids.tmdb && x.ids.tmdb && i.ids.tmdb !== x.ids.tmdb) && (!i.year || !year || Math.abs(i.year - year) <= 1)) return i; }
+}
+const owned = x => mine(x.id) || (x.id[0] !== 'x' ? undefined : Object.values(S.items).find(i => i.list && !isMovie(i) && i.ids.tmdb && i.ids.tmdb === x.ids.tmdb) || byName(x));
 const chartCard = x => { const m = owned(x); return tile(m || x, null, m ? { label: STATUS[m.list] } : {}); };
 const recCard = r => h`<div>${tile(r, r.why.length ? 'Like ' + r.why[0] : null)}<button class="chip" style="margin-top:6px;width:100%;padding:0 4px;font-size:13px" data-do="skip" data-id="${r.id}">Not for me</button></div>`;
 let searchN = 0;
