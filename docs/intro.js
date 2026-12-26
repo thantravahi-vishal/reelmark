@@ -3,7 +3,7 @@
 (() => {
   let seen = false; try { seen = !!sessionStorage.getItem('reelmark-intro'); sessionStorage.setItem('reelmark-intro', '1'); } catch (e) { }
   const el = document.getElementById('intro'), root = document.documentElement; if (!el) return;
-  if (seen || !el.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return el.remove();
+  if (seen || !el.animate || !Look.intro()) return el.remove();
   const word = el.querySelector('.name'), HOLD = 1350, OUT = 620, EASE = 'cubic-bezier(.65,0,.15,1)'; let t0 = 0, left = false, over = false;
   const end = () => { if (!over) { over = true; root.classList.remove('landing'); el.remove(); } };
   setTimeout(end, 7000); // never in the way, whatever happens

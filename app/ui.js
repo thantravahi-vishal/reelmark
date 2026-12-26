@@ -8,7 +8,7 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => '&#' + c.ch
 class Raw { constructor(s) { this.s = s; } toString() { return this.s; } }
 const raw = s => new Raw(s), put = v => v instanceof Raw ? v.s : Array.isArray(v) ? v.map(put).join('') : v === false || v == null ? '' : esc(v);
 const h = (p, ...v) => raw(p.reduce((a, x, i) => a + put(v[i - 1]) + x));
-const ICON = { star: 'M12 3.500l2.600 5.400 5.900.8-4.300 4.100 1.100 5.900L12 16.800l-5.300 2.900 1.100-5.900L3.500 9.700l5.900-.8z', clock: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4.500l3 1.500', down: 'M6 9.500l6 6 6-6', home: 'M4 11 12 4l8 7v9h-6v-6h-4v6H4z', cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', find: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM20 20l-4.8-4.8', lists: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', next: 'M4 10h16v10H4zM6 6.500h12M8.500 3h7', disc: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM15.500 8.500l-2 5-5 2 2-5z', you: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21c1-5 4-6 8-6s7 1 8 6', back: 'M15 5l-7 7 7 7', check: 'M5 12.5l4.5 4.5L19 7.5', heart: 'M12 20C5 15 3 12 3 8.500A4.500 4.500 0 0 1 12 7a4.500 4.500 0 0 1 9 1.500C21 12 19 15 12 20z', share: 'M12 15V4M8 7l4-4 4 4M6 11H5v9h14v-9h-1', again: 'M19 12a7 7 0 1 1-2-5M19 3v5h-5', close: 'M6 6l12 12M18 6 6 18', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', plus: 'M12 5v14M5 12h14', more: 'M5 12h.01M12 12h.01M19 12h.01', paste: 'M8 5H6v15h12V5h-2M9 3h6v4H9z' };
+const ICON = { look: 'M12 3a9 9 0 1 0 0 18c1.5 0 2-1 2-2 0-1.500 1-2.500 2.500-2.500H18c1.700 0 3-1.300 3-3.500C21 7 17 3 12 3zM7.500 12h.01M9.500 7.800h.01M14.500 7.800h.01', star: 'M12 3.500l2.600 5.400 5.900.8-4.300 4.100 1.100 5.900L12 16.800l-5.300 2.900 1.100-5.900L3.500 9.700l5.900-.8z', clock: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4.500l3 1.500', down: 'M6 9.500l6 6 6-6', home: 'M4 11 12 4l8 7v9h-6v-6h-4v6H4z', cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', find: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM20 20l-4.8-4.8', lists: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', next: 'M4 10h16v10H4zM6 6.500h12M8.500 3h7', disc: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM15.500 8.500l-2 5-5 2 2-5z', you: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21c1-5 4-6 8-6s7 1 8 6', back: 'M15 5l-7 7 7 7', check: 'M5 12.5l4.5 4.5L19 7.5', heart: 'M12 20C5 15 3 12 3 8.500A4.500 4.500 0 0 1 12 7a4.500 4.500 0 0 1 9 1.500C21 12 19 15 12 20z', share: 'M12 15V4M8 7l4-4 4 4M6 11H5v9h14v-9h-1', again: 'M19 12a7 7 0 1 1-2-5M19 3v5h-5', close: 'M6 6l12 12M18 6 6 18', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', plus: 'M12 5v14M5 12h14', more: 'M5 12h.01M12 12h.01M19 12h.01', paste: 'M8 5H6v15h12V5h-2M9 3h6v4H9z' };
 const icon = n => raw(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[n]}"/></svg>`);
 // Anime first, then movies, then TV. Sorting is stable, so the order inside each kind stays.
 const kindRank = i => Object.keys(KINDS).indexOf(i.kind), animeFirst = (list, of = x => x) => list.slice().sort((a, b) => kindRank(of(a)) - kindRank(of(b)));
@@ -463,6 +463,7 @@ function statBlocks(s) { return h`<div class="two">${[['Genres', s.genres], ['Ne
 function viewYou() {
   const s = stats(S), name = S.settings.name;
   return h`<div class="poster-card"><h2>${name || 'Your time on screen'}</h2><p>${s.archetype[0]}. ${s.archetype[1]}</p><div class="big" style="margin-top:14px"><span><b>${dur(s.minutes)}</b>watched in total</span><span><b>${s.episodes.toLocaleString()}</b>episodes</span><span><b>${s.movies.toLocaleString()}</b>movies</span><span><b>${s.streak.cur}</b>day streak, best ${s.streak.best}</span></div></div>
+  <a class="lookgo" href="#look">${icon('look')}<span><b>Appearance</b><small>Theme, colour, font, text size, zoom, animations</small></span><small>${Look.THEMES[Look.get().theme][0]}</small></a>
   <div class="row" style="margin:14px 0"><a class="btn" href="#review">Year and month in review</a><a class="btn soft" href="#history">History</a><a class="btn soft" href="#friends">Friends</a><button class="btn soft" data-do="sharepro">Share my profile</button><a class="btn soft" href="#setup">Setup, import and backup</a><a class="btn soft" href="#about">Features</a></div>
   <div class="panel"><h3>The last 12 months</h3>${heat(s.days)}</div>
   <div class="two"><div class="panel"><h3>Where the time went</h3>${bars(Object.entries(KINDS).map(([k, l]) => [l, s.kinds[k]]))}</div><div class="panel"><h3>Most watched</h3>${bars(s.titles.slice(0, 5).map(([id, m]) => [T(S.items[id]), m]))}</div></div>
@@ -523,7 +524,7 @@ function paintNav(x, sub) {
   const g = nav.firstChild, was = nav.querySelector('[aria-current]'), left = a => a.offsetLeft; let to = null; tabNow = k;
   nav.querySelectorAll('a').forEach(a => { if (a.hash === '#' + k) { to = a; a.setAttribute('aria-current', 'page'); } else a.removeAttribute('aria-current'); }); if (!to.offsetWidth) return;
   const end = `translateX(${left(to)}px)`; g.style.width = to.offsetWidth + 'px'; g.style.transform = end;
-  if (was && was !== to && g.animate && !matchMedia('(prefers-reduced-motion:reduce)').matches) { // it stretches on the way, then settles
+  if (was && was !== to && g.animate && !Look.still()) { // it stretches on the way, then settles
     const a = Math.min(left(was), left(to)), wide = Math.max(left(was) + was.offsetWidth, left(to) + to.offsetWidth) - a, w = to.offsetWidth + 'px';
     g.animate([{ transform: `translateX(${left(was)}px)`, width: was.offsetWidth + 'px' }, { transform: `translateX(${a}px)`, width: wide * .92 + 'px', offset: .4 }, { transform: `translateX(${left(to) + (left(to) > left(was) ? 4 : -4)}px)`, width: w, offset: .78 }, { transform: end, width: w }], { duration: 380, easing: 'ease-out' });
     to.querySelector('svg').animate([{ transform: 'scale(.8)' }, { transform: 'scale(1.18)', offset: .6 }, { transform: 'none' }], { duration: 380, easing: 'ease-out' });
@@ -533,7 +534,7 @@ addEventListener('resize', () => { if (route) paintNav(route, /^[tl]-/.test(rout
 
 /* A tap you can feel. iPhones give a web page one way to do this: the tick of their own on/off switch, when a finger really taps its label.
    So the bar and the mark buttons carry an invisible label with a hidden switch. Android has a vibration call. */
-const FEEL = '#nav a, #top, .tops a, .stub, .chk, .chip, .seg button, #refresh, .btn.gold[data-do], .tool:not([data-do=share])', SWITCH = 'switch' in HTMLInputElement.prototype && navigator.maxTouchPoints > 0;
+const FEEL = '.sw, .ink, #nav a, #top, .tops a, .stub, .chk, .chip, .seg button, #refresh, .btn.gold[data-do], .tool:not([data-do=share])', SWITCH = 'switch' in HTMLInputElement.prototype && navigator.maxTouchPoints > 0;
 function arm() {
   document.querySelectorAll(FEEL).forEach(b => {
     if (b.closest('form') || b.querySelector(':scope > .hx')) return; const l = document.createElement('label'), i = document.createElement('input');
@@ -558,6 +559,7 @@ function render() {
   if (open) document.querySelectorAll('details').forEach((d, i) => { if (open[i] !== undefined) d.open = open[i]; });
   if ($('#heat')) $('#heat').scrollLeft = heatX;
   const row = $('#seasons'), cur = row && row.querySelector('[aria-pressed=true]'); if (cur) row.scrollLeft = cur.offsetLeft - row.offsetLeft - (row.clientWidth - cur.offsetWidth) / 2;
+  if (!same) Look.enter($('#view'));
   scrollTo(0, same ? y : sub ? 0 : [...TABS, ...TOPS.flat()].some(t => t[0] === x) ? scrolls[x] || 0 : 0);
   if (same) document.querySelectorAll('.shelf[id]').forEach(e => { if (slid[e.id]) e.scrollLeft = slid[e.id]; });
   if ($('#pick-anime')) loadPicks();
@@ -745,7 +747,7 @@ const DO = {
   status(d) { const it = item(d); dialog(h`<h2>${T(it)}</h2>${Object.entries(STATUS).filter(([k]) => !isMovie(it) || k !== 'watching').map(([k, l]) => h`<button class="opt pickst" data-do="set" data-k="list:${d.id}" data-v="${k}" aria-pressed="${it.list === k}"><b>${l}</b>${it.list === k ? icon('check') : ''}</button>`)}<div class="row end" style="margin-top:14px"><button class="btn soft" data-do="close">Close</button></div>`); },
   set(d) { if (d.k.startsWith('list:')) { if ($('#dlg').open) $('#dlg').close(); const it = S.items[d.k.slice(5)] || temp[d.k.slice(5)]; if (it.list === d.v) return; change(it, 'Moved to ' + STATUS[d.v], i => { i.list = d.v; if (isMovie(i)) { if (d.v === 'done') { i.seen = i.seen || {}; if (!('m' in i.seen)) i.seen.m = now(); } } }); }
     else { const p = d.k.split('.'); (p[1] ? ui[p[0]] : ui)[p[1] || p[0]] = d.v; if (d.k === 'kind' && d.v === 'movie' && ui.status === 'watching') ui.status = 'plan'; if (d.k === 'period') ui.pshift = 0; ui.picked.clear(); } render(); },
-  tear(d, el) { const it = S.items[d.id]; el.closest('.ticket').classList.add('torn'); setTimeout(() => { if (d.ep === 'm') change(it, 'Marked as watched', i => mark(i, ['m'], now())); else markUpTo(it, [d.ep], labelOf(d.ep)); render(); }, matchMedia('(prefers-reduced-motion:reduce)').matches ? 0 : 330); },
+  tear(d, el) { const it = S.items[d.id]; el.closest('.ticket').classList.add('torn'); setTimeout(() => { if (d.ep === 'm') change(it, 'Marked as watched', i => mark(i, ['m'], now())); else markUpTo(it, [d.ep], labelOf(d.ep)); render(); }, Look.still() ? 0 : 330); },
   ep(d) { const it = item(d), on = d.ep in currentSeen(it); if (on) change(it, 'Unmarked', i => unmark(i, [d.ep])); else markUpTo(it, [d.ep], labelOf(d.ep)); render(); },
   season(d) { const it = item(d), k = eps(it).filter(e => e.s === +d.v && epTime(e) <= now()).map(epKey), all = k.every(x => x in currentSeen(it)); ui.season = { id: d.id, s: +d.v }; if (all) change(it, 'Season unmarked', i => unmark(i, k)); else markUpTo(it, k, 'Season ' + d.v); render(); },
   movie(d) { const it = item(d), on = 'm' in currentSeen(it); change(it, on ? 'Unmarked' : 'Marked as watched', i => on ? unmark(i, ['m']) : mark(i, ['m'], now())); render(); },

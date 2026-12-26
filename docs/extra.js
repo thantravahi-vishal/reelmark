@@ -116,7 +116,7 @@ function viewTogether() {
 }
 function sendVote(yes) {
   const id = $('#swipe') && $('#swipe').dataset.id; if (!id) return; const x = keepCard({ id }), el = $('#scard'), done = () => { voted.add(id); lastVote = id; votes.push({ id, v: yes ? 1 : 0, title: x.title, kind: x.kind, year: x.year, img: x.img }); render(); openRoom(); };
-  if (matchMedia('(prefers-reduced-motion:reduce)').matches) return done(); el.style.transition = 'transform .24s,opacity .24s'; el.style.transform = `translateX(${yes ? 130 : -130}%) rotate(${yes ? 14 : -14}deg)`; el.style.opacity = 0; setTimeout(done, 230);
+  if (Look.still()) return done(); el.style.transition = 'transform .24s,opacity .24s'; el.style.transform = `translateX(${yes ? 130 : -130}%) rotate(${yes ? 14 : -14}deg)`; el.style.opacity = 0; setTimeout(done, 230);
 }
 let grab = null;
 addEventListener('pointerdown', e => { const c = e.target.closest && e.target.closest('#scard'); if (c) grab = { c, x: e.clientX, id: e.pointerId }; });
@@ -158,8 +158,23 @@ function phraseSteps(kind) {
 }
 const helpPanel = () => h`<div class="panel" id="siri"><h3>Widget and Siri</h3>${DEMO ? h`<p class="dim">This works in the real app, not in this preview.</p>` : !local.helper ? h`<p class="dim">Log in first.</p>` : h`<details><summary>Watch next on your Home Screen</summary><ol class="steps"><li>Under Watch history below, tap Copy my script and paste it over your Reelmark script in Scriptable.</li><li>Press and hold the Home Screen, tap Edit, Add Widget, Scriptable, and pick the medium or large size.</li><li>Press and hold the new widget, tap Edit Widget. Script: <b>Reelmark</b>. When Interacting: <b>Run Script</b>.</li><li>Tap the tick beside an episode to mark it. Undo appears for ten minutes.</li></ol><p class="dim">iPhone decides when widgets refresh, so it can be up to half an hour behind. The buttons need iOS 17 and Scriptable 1.8 or newer.</p></details><details><summary>Ask Siri</summary>${phraseSteps()}</details>`}</div>`;
 
-Object.assign(VIEWS, { tonight: [viewTonight, 'Tonight', 'home'], together: [viewTogether, 'Together', 'home'], services: [viewServices, 'Subscriptions', 'home'], best: [viewBest, 'Best and new', 'discover'] });
+/* ---------- Appearance: every tap shows at once; the choices stay on this device (look.js) ---------- */
+function viewLook() {
+  const v = Look.get(), light = v.theme === 'light', on = (k, x) => String(v[k] === x); Object.keys(Look.FONTS).forEach(Look.loadFont);
+  const chips = (k, l) => h`<div class="wrapc">${l.map(([x, n, css]) => h`<button class="chip" data-do="look" data-k="${k}" data-v="${x}" aria-pressed="${on(k, x)}" ${css ? h`style="font-family:${css}"` : ''}>${n}</button>`)}</div>`;
+  return h`<div class="panel"><h3>Theme</h3><div class="swatches">${Object.entries(Look.THEMES).map(([k, [n, b]]) => h`<button class="sw" data-do="look" data-k="theme" data-v="${k}" aria-pressed="${on('theme', k)}"><i style="background:${b};--b:${k === 'light' ? '#17191c' : '#f3f3f4'}"></i>${n}</button>`)}</div></div>
+  <div class="panel"><h3>Colour</h3><div class="inks">${Object.entries(Look.ACCENTS).map(([k, c]) => h`<button class="ink" data-do="look" data-k="accent" data-v="${k}" aria-pressed="${on('accent', k)}" aria-label="${c[0]}"><i style="background:${c[light ? 2 : 1]}"></i></button>`)}</div></div>
+  <div class="panel"><h3>Font</h3>${chips('font', Object.entries(Look.FONTS).map(([k, f]) => [k, f[0], f[1]]))}</div>
+  <div class="panel"><h3>Text size</h3>${chips('size', Look.SIZES.map(([n, x]) => [x, n]))}</div>
+  ${Look.canZoom() ? h`<div class="panel"><h3>Zoom</h3><p class="dim">Makes everything bigger, posters and buttons too.</p>${chips('zoom', Look.ZOOMS.map(x => [x, Math.round(x * 100) + '%']))}</div>` : ''}
+  <div class="panel"><h3>Animations</h3><p class="dim">How a page comes in. Off stops all movement in the app.</p>${chips('move', Object.entries(Look.MOVES))}<label class="tick" style="margin-top:10px"><input type="checkbox" data-look="intro" ${v.intro ? 'checked' : ''} ${v.move === 'off' ? 'disabled' : ''}>Opening animation</label></div>
+  <button class="btn soft wide1" data-do="lookreset">Back to the original look</button><p class="dim">Your choices stay on this device.</p>`;
+}
+document.addEventListener('change', e => { if (e.target.dataset.look) Look.set(e.target.dataset.look, e.target.checked); });
+
+Object.assign(VIEWS, { look: [viewLook, 'Appearance', 'you'], tonight: [viewTonight, 'Tonight', 'home'], together: [viewTogether, 'Together', 'home'], services: [viewServices, 'Subscriptions', 'home'], best: [viewBest, 'Best and new', 'discover'] });
 Object.assign(DO, {
+  look(d) { const n = +d.v; Look.set(d.k, d.k === 'size' || d.k === 'zoom' ? n : d.v); render(); if (d.k === 'move') Look.enter($('#view')); }, lookreset() { Look.reset(); render(); toast('Back to the original look'); },
   bestwhen(d) { best().when = d.v; bestAgain(); }, bestfilter() { bestSheet(); }, bestclear() { Object.assign(best(), { lang: ui.dkind === 'anime' ? best().lang : '', genre: '', year: '', by: 'rating' }); local.bestLang = best().lang; saveLocal(); bestAgain(); },
   bestset(d) { if (d.k === 'kind') ui.dkind = d.v; else best()[d.k] = d.v; if (d.k === 'lang') { local.bestLang = d.v; saveLocal(); } bestAgain(); bestSheet(); },
   gobest(d) { if (d.v) Object.assign(best(), { when: d.v, by: 'popular', year: new Date().getFullYear() }); location.hash = '#best'; }, async morebest(d, el) { el.disabled = true; best().page++; await fillBest(true); el.disabled = false; },
