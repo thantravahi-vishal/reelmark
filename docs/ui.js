@@ -74,7 +74,7 @@ function viewHome() {
   if (!all.length) return h`<div class="empty"><h3>Your library is empty</h3><p>Search for something you are watching, or bring your history from another tracker.</p><div class="row" style="justify-content:center"><a class="btn" href="#search">Find a title</a><a class="btn soft" href="#setup">Import history</a></div></div>
     ${!Api.hasMovies() ? keyCard() : ''}`;
   const queue = watchQueue();
-  const seen1 = new Set(), soon = schedule(S, t, t + 60 * DAY, ['watching', 'plan', 'done']).filter(x => !seen1.has(x.it.id) && seen1.add(x.it.id)).slice(0, 20), recent = events(S).filter(e => e.ts).slice(0, 10);
+  const seen1 = new Set(), soon = schedule(S, t, t + 60 * DAY, ['watching', 'plan', 'done']).filter(x => !seen1.has(x.it.id) && seen1.add(x.it.id)).slice(0, 20), recent = lastWatched(S, 10);
   return h`${oldHelper() ? h`<div class="panel"><p>Your Google script needs an update before iPhone history can arrive.</p><a class="btn soft" href="#setup">Show me how</a></div>` : ''}
   <div class="head first"><h2>Watch next</h2><a class="see" href="#next">See all</a></div>${queue.length ? h`<div class="shelf" id="s-next">${queue.slice(0, 30).map(x => ticket(x.i, x.e))}</div>` : h`<p class="dim">You are caught up on everything you are watching.</p>`}
   ${quick()}${freshRow()}

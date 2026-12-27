@@ -105,6 +105,12 @@ function events(state) {
   }
   return out.sort((a, b) => b.ts - a.ts);
 }
+// Each title once, with the episode you watched last. Several marked in the same moment count as the furthest one.
+function lastWatched(state, max) {
+  const by = new Map(), later = (a, b) => a.ts - b.ts || (a.ep && b.ep ? a.ep.s - b.ep.s || a.ep.n - b.ep.n : 0);
+  for (const e of events(state)) if (e.ts && (!by.has(e.it.id) || later(e, by.get(e.it.id)) > 0)) by.set(e.it.id, e);
+  return [...by.values()].sort((a, b) => b.ts - a.ts).slice(0, max);
+}
 function tally(pairs) {
   const m = {}; pairs.forEach(([k, v]) => { if (k) m[k] = (m[k] || 0) + v; });
   return Object.entries(m).sort((a, b) => b[1] - a[1]);
@@ -431,4 +437,4 @@ function applyScrobble(state, q, ts) {
   return !e ? null : epKey(e) in currentSeen(it) ? it : mark(it, [epKey(e)], ts, Date.now());
 }
 
-if (typeof module !== 'undefined') module.exports = { makeSimklCSV, sharedProfile, PROFILE, STATUS, epName, putBack, joinMarks, allMarks, dueEps, airedEps, activeRewatch, currentSeen, minutesOf, bareTitle, reportedEp, sharedList, shortImg, fullImg, CATALOGUE, epLabel, schedule, progress, newState, nextEp, upcomingEp, progress, mark, unmark, startRewatch, events, stats, mergeStates, schedule, makeICS, makeListCSV, makeHistoryCSV, makeRSS, shareProfile, compareWith, rankRecs, malPlan, malApply, readScrobble, findItem, applyScrobble, matchesRules, listItems, sortItems, animeSeasons, plainTitle, epKey, epTime, isMovie, titleOf, localDay, touch, seedsOf, isCaughtUp, streaks, DAY };
+if (typeof module !== 'undefined') module.exports = { lastWatched, makeSimklCSV, sharedProfile, PROFILE, STATUS, epName, putBack, joinMarks, allMarks, dueEps, airedEps, activeRewatch, currentSeen, minutesOf, bareTitle, reportedEp, sharedList, shortImg, fullImg, CATALOGUE, epLabel, schedule, progress, newState, nextEp, upcomingEp, progress, mark, unmark, startRewatch, events, stats, mergeStates, schedule, makeICS, makeListCSV, makeHistoryCSV, makeRSS, shareProfile, compareWith, rankRecs, malPlan, malApply, readScrobble, findItem, applyScrobble, matchesRules, listItems, sortItems, animeSeasons, plainTitle, epKey, epTime, isMovie, titleOf, localDay, touch, seedsOf, isCaughtUp, streaks, DAY };

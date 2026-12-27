@@ -97,3 +97,8 @@ test('the file for Simkl has its columns, one line per title and per anime seaso
   assert.deepEqual(c, ['Type,TVDB_ID,TMDB_ID,IMDB_ID,MAL_ID,Title,Year,LastEpWatched,Watchlist,WatchedDate,Rating,Memo',
     'anime,,,,11,Sea Tale,2023,S01E02,completed,05-12-2026,9,', 'anime,,,,22,Sea Tale Season 2,,S01E01,watching,05-12-2026,9,', 'tv,7,8,tt9,,"Salt, and Sand",2020,S02E03,completed,05-12-2026,,', 'movie,,3,,,Kite,2025,,plan to watch,,,', 'anime,,,,44,New One,2026,,plan to watch,,,']);
 });
+
+test('recently watched has each title once, with its latest episode', () => {
+  const e = (s, n) => ({ s, n, at: '' }), st = core.newState(); st.items = { a: { id: 'a', kind: 'anime', title: 'A', eps: [e(1, 1), e(1, 2), e(1, 10), e(2, 1)], seen: { '1x1': 5, '1x2': 90, '1x10': 90, '2x1': 0 } }, b: { id: 'b', kind: 'movie', title: 'B', eps: [], seen: { m: 95 } }, c: { id: 'c', kind: 'tv', title: 'C', eps: [e(1, 1)], seen: { '1x1': 0 } } };
+  assert.deepEqual(core.lastWatched(st, 10).map(x => x.it.id + x.key), ['bm', 'a1x10']); assert.equal(core.lastWatched(st, 1).length, 1);
+});
