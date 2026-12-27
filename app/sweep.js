@@ -37,6 +37,19 @@ function seasonOf(t) {
   t = String(t || ''); const m = t.match(/^(.*?)[\s:,-]+(?:season\s+(\d+)|(\d+)(?:st|nd|rd|th)\s+season)\b.*$/i);
   return m ? { base: m[1].trim(), season: +(m[2] || m[3]) } : { base: t.trim(), season: 1 };
 }
+// "Name Final Season" is one more season of "Name", though MyAnimeList gives it no number.
+const FINAL = /[\s:,-]+(?:the\s+)?(?:final|last)\s+season\b.*$/i, animeBase = t => plainTitle(seasonOf(t).base.replace(FINAL, '')), animeNames = a => [a.title_english, a.title, ...(a.title_synonyms || [])].filter(Boolean);
+/* The newest entries on MyAnimeList, to hear of a new season within hours instead of when that title's turn comes. */
+const NEWEST = page => ({ svc: 'Jikan', path: '/anime?order_by=mal_id&sort=desc&limit=25&page=' + page });
+// Which of your anime these entries may belong to. Only a hint: the links between seasons are read before anything is added.
+function newsFor(state, list) {
+  const out = [], told = (state.sequels || {}).added || {}, mine = Object.values(state.items).filter(i => i.kind === 'anime' && FOLLOWED.includes(i.list)).map(it => ({ it, own: [...new Set([it.title, ...Object.values(it.titles || {})].map(plainTitle).filter(Boolean))] }));
+  for (const a of list || []) if (announced(a) && ['TV', 'ONA', 'OVA', 'TV Special', 'Movie'].includes(a.type) && !told['ma' + a.mal_id]) {
+    const full = animeNames(a).map(plainTitle), base = animeNames(a).map(animeBase);
+    for (const m of mine) if (!Object.values(m.it.mal || {}).includes(a.mal_id) && !told['s:' + m.it.id + ':' + a.mal_id] && m.own.some(o => base.includes(o) || (o.length > 7 && full.some(f => f.startsWith(o))))) out.push({ it: m.it, own: m.own, a });
+  }
+  return out;
+}
 function pickAnime(list, it) {
   const want = plainTitle(it.title), a = (list || []).find(x => [x.title, x.title_english, ...(x.title_synonyms || [])].some(t => plainTitle(t) === want));
   return a ? { titles: { en: a.title_english || it.title, romaji: a.title, ja: a.title_japanese || '' }, mal: a.mal_id } : null;
@@ -46,9 +59,9 @@ const TV_PATH = id => '/shows/' + id + '?embed%5B%5D=episodes&embed%5B%5D=cast';
 const MOVIE_ASK = id => ({ svc: 'TMDB', path: '/movie/' + id, q: { append_to_response: 'credits,release_dates' } });
 
 /* ---------- the check itself ----------
-   opt: { tmdb: true when there is a key, country, more: () => false once time is up } */
+   opt: { tmdb: true when there is a key, country, more: () => false once time is up, news: newest entries already read; then only the titles they concern are checked } */
 function* sweep(state, now, opt) {
-  const res = { fresh: [], add: [], coming: [], moved: [], names: {}, checked: {}, updates: 0 }, items = Object.values(state.items).filter(i => i.list && i.list !== 'dropped');
+  const res = { fresh: [], add: [], coming: [], moved: [], news: [], names: {}, checked: {}, updates: 0 }, items = Object.values(state.items).filter(i => i.list && i.list !== 'dropped');
   const seq = state.sequels || {}, log = seq.checked || {}, had = seq.added || {}, more = opt.more || (() => true);
   const known = new Set([...Object.keys(state.items), ...Object.keys(state.deleted || {}), ...Object.keys(state.skipped || {}), ...Object.keys(had)]);
   const released = x => (isMovie(x) ? epTime({ at: x.premiered }) : epTime((x.eps || [])[0] || { at: x.premiered })) <= now;
@@ -56,7 +69,7 @@ function* sweep(state, now, opt) {
   const offer = (x, from) => { if (known.has(x.id) || (released(x) && from.list === 'plan')) return; known.add(x.id); res.add.push(Object.assign(x, { list: 'plan', from: from.id })); };
 
   // 1. TV and anime whose TVmaze page changed since they were last read
-  const tv = items.filter(i => !isMovie(i)), oldest = Math.min(now, ...tv.map(i => i.fetched || 0)), age = now - oldest;
+  const quick = !!opt.news, tv = quick ? [] : items.filter(i => !isMovie(i)), oldest = Math.min(now, ...tv.map(i => i.fetched || 0)), age = now - oldest;
   if (tv.length) {
     const u = yield { svc: 'TVmaze', path: '/updates/shows?since=' + (age < 0.9 * DAY ? 'day' : age < 6.5 * DAY ? 'week' : 'month') };
     const due = tv.filter(i => !i.fetched || i.fetched < now - 28 * DAY || (u && u[i.id.slice(2)] * 1000 > i.fetched)).sort((a, b) => (a.list === 'watching' ? 0 : 1) - (b.list === 'watching' ? 0 : 1) || (a.fetched || 0) - (b.fetched || 0));
@@ -65,11 +78,14 @@ function* sweep(state, now, opt) {
   }
   // 2. Movies that are not out yet, or have only just come out
   const movieNow = {};
-  if (opt.tmdb) for (const i of items.filter(i => isMovie(i) && (i.fetched || 0) < now - DAY && (!i.premiered || epTime({ at: i.premiered }) > now - 14 * DAY))) {
+  if (opt.tmdb && !quick) for (const i of items.filter(i => isMovie(i) && (i.fetched || 0) < now - DAY && (!i.premiered || epTime({ at: i.premiered }) > now - 14 * DAY))) {
     if (!more()) return res; const m = yield MOVIE_ASK(i.id.slice(2)); if (m) { movieNow[i.id] = m; res.fresh.push(movieToItem(m, opt.country)); }
   }
   // 3. Sequels, longest-waiting titles first
-  const queue = items.filter(i => FOLLOWED.includes(i.list) && (log[i.id] || 0) < now - 2 * DAY).sort((a, b) => (log[a.id] || 0) - (log[b.id] || 0)), sets = {};
+  const every = i => i.kind === 'anime' && i.list === 'watching' ? DAY : 2 * DAY, sets = {};
+  let fresh = opt.news || []; if (!quick && items.some(i => i.kind === 'anime')) { const r = yield NEWEST(1); fresh = (r && r.data) || []; }
+  const hints = newsFor(state, fresh), first = new Set(hints.map(h => h.it.id));
+  const queue = items.filter(i => FOLLOWED.includes(i.list) && (first.has(i.id) || (!quick && (log[i.id] || 0) < now - every(i)))).sort((a, b) => first.has(b.id) - first.has(a.id) || (log[a.id] || 0) - (log[b.id] || 0));
   const shows = queue.filter(i => i.kind === 'tv' && /^tt\d+$/.test((i.ids || {}).imdb || '')).slice(0, 150);
   if (shows.length) { // one question to Wikidata covers every TV show: what is it followed by?
     const r = yield { svc: 'Wikidata', q: 'SELECT ?a ?b WHERE { VALUES ?a { ' + shows.map(i => '"' + i.ids.imdb + '"').join(' ') + ' } ?x wdt:P345 ?a; wdt:P156 ?y. ?y wdt:P345 ?b. }' };
@@ -102,19 +118,22 @@ function* sweep(state, now, opt) {
       if (ok) res.checked[i.id] = now;
     } else if (i.kind === 'anime') {
       const r = yield* animeSequels(i, state, opt, known, offer, more, res); if (r.name) res.names[i.id] = r.name; if (r.ok) res.checked[i.id] = now;
+      // Its page may not be linked to the earlier season yet. A name that can only be a season of this title is enough then.
+      if (r.ok) for (const h of hints) if (h.it.id === i.id && !res.coming.some(c => c.mal === h.a.mal_id) && !known.has('ma' + h.a.mal_id) && animeNames(h.a).some(n => (seasonOf(n).season > 1 || FINAL.test(n)) && h.own.includes(animeBase(n)))) res.coming.push(comingSeason(i, h.a));
     }
   }
   res.done = true; return res;
 }
 /* MyAnimeList gives each season its own entry and links them in order. TVmaze keeps seasons together, so a "sequel" is
    either another season of the same show or a separate title to add. Both are often announced there long before TVmaze has them. */
+const comingSeason = (it, a, s) => ({ id: it.id, mal: a.mal_id, name: a.title_english || a.title, when: whenText(a), s: s || Math.max(0, ...animeNames(a).map(n => seasonOf(n).season).filter(n => n > 1)) });
 const announced = a => a.status === 'Not yet aired', whenText = a => { const t = String((a.aired || {}).string || '').replace(/ to \?$/, ''); return /\d/.test(t) ? t : ''; };
 function comingTitle(a) {
   const img = ((a.images || {}).jpg || {}).image_url || '', name = a.title_english || a.title;
   return { id: 'ma' + a.mal_id, own: true, kind: 'anime', title: name, titles: { en: name, romaji: a.title, ja: a.title_japanese || '' }, year: a.year || 0, premiered: '', genres: (a.genres || []).map(g => g.name), runtime: 0, img: /^https:\/\//.test(img) ? img : '', summary: plainText(a.synopsis), siteRating: 0, ended: false, ids: {}, mal: { 1: a.mal_id }, coming: { name, when: whenText(a) }, fetched: 4e12, eps: [] }; // the far-off date keeps TVmaze from being asked about it
 }
 function* animeSequels(it, state, opt, known, offer, more, res) {
-  const tell = a => { if (announced(a)) res.coming.push({ id: it.id, mal: a.mal_id, name: a.title_english || a.title, when: whenText(a) }); };
+  const tell = (a, s) => { if (announced(a)) res.coming.push(comingSeason(it, a, s)); };
   let mal = Object.assign({}, it.mal), name = null, last = Math.max(0, ...Object.keys(mal).filter(k => mal[k]).map(Number)), id = mal[last];
   if (!id) {
     const f = yield { svc: 'Jikan', path: '/anime?limit=5&q=' + encodeURIComponent(it.title) }; if (f === undefined) return { ok: false };
@@ -122,7 +141,7 @@ function* animeSequels(it, state, opt, known, offer, more, res) {
     id = p.mal; mal = { 1: id }; last = 1; name = { titles: p.titles, mal };
   }
   // A season noted earlier may still be only announced.
-  if (last > 1 && !(it.eps || []).some(e => e.s === last)) { const d = yield { svc: 'Jikan', path: '/anime/' + id }; if (d === undefined) return { ok: false, name }; if (d && d.data) tell(d.data); }
+  if (last > 1 && !(it.eps || []).some(e => e.s === last)) { const d = yield { svc: 'Jikan', path: '/anime/' + id }; if (d === undefined) return { ok: false, name }; if (d && d.data) tell(d.data, last); }
   const seen = new Set();
   for (let hop = 0; hop < 5 && id && !seen.has(id); hop++) {
     seen.add(id); if (!more()) return { ok: false, name };
@@ -130,7 +149,7 @@ function* animeSequels(it, state, opt, known, offer, more, res) {
     const next = [].concat(...((r && r.data) || []).filter(x => x.relation === 'Sequel').map(x => x.entry)).find(e => e.type === 'anime'); if (!next) break;
     id = next.mal_id;
     const d = yield { svc: 'Jikan', path: '/anime/' + id }; if (d === undefined) return { ok: false, name }; const a = d && d.data; if (!a) break;
-    const names = [a.title_english, a.title, ...(a.title_synonyms || [])].filter(Boolean), z = names.map(seasonOf).find(x => x.season > 1), bases = names.map(n => plainTitle(seasonOf(n).base));
+    const names = animeNames(a), last1 = names.some(n => FINAL.test(n)) && announced(a) && !names.some(n => /part/i.test(n)), z = names.map(seasonOf).find(x => x.season > 1) || (last1 ? { season: last + 1 } : null), bases = names.map(animeBase);
     if (a.type === 'Movie') {
       if (!opt.tmdb) continue;
       const f = yield { svc: 'TMDB', path: '/search/movie', q: { query: a.title_english || a.title } }; if (f === undefined) return { ok: false, name };
@@ -140,7 +159,7 @@ function* animeSequels(it, state, opt, known, offer, more, res) {
     }
     if (!['TV', 'ONA', 'OVA', 'TV Special'].includes(a.type)) continue;
     const own = [it.title, ...Object.values(it.titles || {})].map(plainTitle).filter(Boolean);
-    if (bases.some(b => own.includes(b))) { tell(a); if (a.type === 'TV' && z && z.season > last && !mal[z.season]) { last = z.season; mal[last] = id; name = Object.assign(name || {}, { mal }); } continue; }
+    if (bases.some(b => own.includes(b))) { tell(a, z && z.season); if (a.type === 'TV' && z && z.season > last && !mal[z.season]) { last = z.season; mal[last] = id; name = Object.assign(name || {}, { mal }); } continue; }
     const f = yield { svc: 'TVmaze', path: '/search/shows?q=' + encodeURIComponent(seasonOf(a.title_english || a.title).base) }; if (f === undefined) return { ok: false, name };
     const s = (f || []).map(x => x.show).find(x => bases.includes(plainTitle(x.name))); // no exact match: listed on MyAnimeList but not on TVmaze yet
     const early = 'ma' + id; if (known.has(early) && !state.items[early]) continue; // you removed it
@@ -172,11 +191,12 @@ function applySweep(state, res, now) {
   res.fresh.forEach(f => { const i = state.items[f.id]; if (!i || (f.fetched || 0) < (i.fetched || 0)) return; const was = i.list; applyFresh(i, f, now); if (i.list === 'plan' && was !== 'plan') { const e = upcomingEp(i, now) || i.eps[i.eps.length - 1]; moved(i, 'Season ' + e.s, e.at && epTime(e) > now ? localDay(epTime(e)) : ''); } });
   // Seasons that are announced but have no episodes listed yet. Each is told once, so one you move back stays where you put it.
   res.coming.forEach(c => {
-    const i = state.items[c.id], k = 's:' + c.id + ':' + c.mal; if (!i || !FOLLOWED.includes(i.list) || upcomingEp(i, now)) return;
+    const i = state.items[c.id], k = 's:' + c.id + ':' + c.mal, w = 'w' + k, had = state.sequels.added; if (!i || !FOLLOWED.includes(i.list)) return;
+    const up = upcomingEp(i, now); if (up && (c.s ? up.s >= c.s : !i.eps.some(e => e.s === up.s && epTime(e) <= now))) return; // that season has its episodes already
     if (!i.coming || i.coming.name !== c.name || i.coming.when !== c.when) { i.coming = { name: c.name, when: c.when }; i.updated = (i.updated || 0) + 1; }
-    if (state.sequels.added[k]) return; state.sequels.added[k] = now;
-    if (resting(i, now)) { i.list = 'plan'; i.updated++; moved(i, c.name, c.when); }
+    if (!had[k]) { had[k] = now; if (resting(i, now)) { had['d' + k] = now; i.list = 'plan'; i.updated = (i.updated || 0) + 1; moved(i, c.name, c.when); } else { had[w] = now; (res.news = res.news || []).push({ it: i, name: c.name, when: c.when || '' }); } } // still watching: told now, moved once you have caught up
   });
+  for (const w of Object.keys(state.sequels.added).filter(k => /^ws:/.test(k))) { const k = 'd' + w.slice(1), i = state.items[w.split(':')[1]]; if (state.sequels.added[k] || !i || !i.coming || !FOLLOWED.includes(i.list) || !resting(i, now)) continue; state.sequels.added[k] = now; i.list = 'plan'; i.updated = (i.updated || 0) + 1; moved(i, i.coming.name, i.coming.when); }
   for (const id in res.names) { const i = state.items[id], n = res.names[id]; if (!i) continue; if (!i.titles && n.titles) i.titles = n.titles; i.mal = Object.assign({}, n.mal, i.mal); i.updated = (i.updated || 0) + 1; }
   Object.assign(state.sequels.checked, res.checked);
   res.add.forEach(x => {
@@ -207,4 +227,4 @@ function newlyOut(state, from, to) {
 }
 const nextOut = (state, from) => { const x = schedule(state, from - DAY, Date.now() + 60 * DAY, FOLLOWED).map(outAt).filter(t => t > from); return x.reduce((a, t) => Math.min(a, t), Infinity); };
 
-if (typeof module !== 'undefined') module.exports = { sweep, applySweep, applyFresh, newlyOut, nextOut, showToItem, movieToItem, movieDate, seasonOf, pickAnime, plainText, TV_PATH, MOVIE_ASK, TMDB_GENRES };
+if (typeof module !== 'undefined') module.exports = { newsFor, NEWEST, sweep, applySweep, applyFresh, newlyOut, nextOut, showToItem, movieToItem, movieDate, seasonOf, pickAnime, plainText, TV_PATH, MOVIE_ASK, TMDB_GENRES };

@@ -110,12 +110,15 @@ function tick() {
   }
   if (busy) return; // the slower check waits for a quieter run
   var late = everyone().map(function (id) { return { id: id, t: as(id, function () { return at('nextSweep'); }) }; }).filter(function (x) { return x.t <= start; }).sort(function (a, b) { return a.t - b.t; })[0];
-  if (late) as(late.id, backgroundCheck);
+  if (late) as(late.id, backgroundCheck); else if (at('nextNews') <= start) newsCheck();
 }
 // Google allows 90 minutes of background running a day; waiting may use at most 45 of them.
 function mayWait(ms) { var d = localDay(Date.now()), w = JSON.parse(props().getProperty('waited') || '{}'); if (w.d !== d) w = { d: d, ms: 0 }; if (w.ms + ms > 45 * 6e4) return false; w.ms += ms; props().setProperty('waited', JSON.stringify(w)); return true; }
 // Counts from the last time you were told, so something that came out moments ago is not skipped when the app saves.
-function setNext(s) { var n = nextOut(s, +(props().getProperty('toldUntil') || Date.now())); props().setProperty('nextOut', n === Infinity ? '0' : String(n)); }
+// An episode that is listed only after it came out is due at once.
+function setNext(s) { var now = Date.now(), n = nextOut(s, +(props().getProperty('toldUntil') || now)), told = JSON.parse(props().getProperty('told') || '[]');
+  if (newlyOut(s, Math.max(+(props().getProperty('since') || now), now - DAY), now).some(function (x) { return x.keys.some(function (k) { return told.indexOf(k) < 0; }); })) n = Math.min(n, now);
+  props().setProperty('nextOut', n === Infinity ? '0' : String(n)); }
 function tellNew() {
   var mail = [], list = locked(function () { // choose and record under the lock, so two runs never tell you twice
     var s = readLibrary(); if (!s) return [];
@@ -152,15 +155,33 @@ function backgroundCheck() {
   var stop = Date.now() + 200e3, g = sweep(s, Date.now(), { tmdb: !!tmdbKey(), country: props().getProperty('country') || 'US', more: function () { return Date.now() < stop; } }), r = g.next();
   while (!r.done) r = g.next(ask(r.value));
   if (!r.value.done) props().setProperty('nextSweep', String(Date.now() + 36e5 * share)); // a big library carries on in an hour
-  var added = locked(function () { var now = readLibrary(), a = applySweep(now, r.value, Date.now()); settle(now); writeLibrary(now); setNext(now); 
+  announce(r.value);
+}
+/* Every hour: has MyAnimeList listed something new that belongs to an anime of yours? Two short questions, and libraries are read only when there is something new. */
+function newsCheck() {
+  props().setProperty('nextNews', String(Date.now() + 36e5));
+  var list = []; for (var p = 1; p <= 2; p++) { var a = ask(NEWEST(p)); if (a && a.data) list = list.concat(a.data); }
+  var had = JSON.parse(props().getProperty('newsSeen') || '[]'), fresh = list.filter(function (x) { return had.indexOf(x.mal_id) < 0; }); if (!fresh.length) return;
+  var stop = Date.now() + 150e3, ok = true;
+  everyone().forEach(function (id) { try { as(id, function () {
+    var s = readLibrary(); if (!s || !newsFor(s, fresh).length) return;
+    var g = sweep(s, Date.now(), { news: fresh, tmdb: !!tmdbKey(), country: props().getProperty('country') || 'US', more: function () { return Date.now() < stop; } }), r = g.next();
+    while (!r.done) r = g.next(ask(r.value)); if (!r.value.done) ok = false; delete r.value.done; announce(r.value);
+  }); } catch (e) { ok = false; console.warn('Problem for ' + (id || 'the owner') + ': ' + (e.message || e)); } });
+  if (ok) props().setProperty('newsSeen', JSON.stringify(fresh.map(function (x) { return x.mal_id; }).concat(had).slice(0, 300)));
+}
+/* Saves what a check found, and tells you. */
+function announce(found) {
+  var added = locked(function () { var now = readLibrary(), a = applySweep(now, found, Date.now()); settle(now); writeLibrary(now); setNext(now); 
     var name = function (i) { return titleOf(i, i.kind === 'anime' ? now.settings.titleLang : 'en'); };
     var row = function (i, body) { return { id: i.id, title: name(i), body: body, img: i.img, network: i.network, mail: i.kind === 'anime' && now.settings.animeEmail !== false }; };
     return a.map(function (i) { return row(i, name(i) + ', the sequel to ' + titleOf(now.items[i.from], 'en') + (i.coming && i.coming.when ? ', expected ' + i.coming.when : '')); })
-      .concat(r.value.moved.map(function (m) { return row(m.it, name(m.it) + ': ' + m.name + (m.when ? ', expected ' + m.when : ', no date yet')); })); });
+      .concat((found.news || []).map(function (m) { var x = row(m.it, m.name + (m.when ? ', expected ' + m.when : ', no date yet') + '. It goes to Plan to watch when you have caught up.'); x.news = true; return x; }))
+      .concat(found.moved.map(function (m) { return row(m.it, name(m.it) + ': ' + m.name + (m.when ? ', expected ' + m.when : ', no date yet')); })); });
   var mail = added.filter(function (a) { return a.mail; });
-  if (mail.length) try { animeMail(mail, mail.length === 1 ? 'Added to Plan to watch: ' + mail[0].title : mail.length + ' new anime seasons and sequels in Plan to watch'); } catch (e) { console.warn('Email problem: ' + (e.message || e)); }
-  if (added.length > 3) notify({ id: '', title: added.length + ' new seasons and sequels in Plan to watch', body: added.map(function (a) { return a.title; }).join(', ').slice(0, 300) });
-  else added.forEach(function (a) { notify({ id: a.id, title: 'Added to Plan to watch', body: a.body }); });
+  if (mail.length) try { animeMail(mail, mail.length === 1 ? (mail[0].news ? 'New season announced: ' : 'Added to Plan to watch: ') + mail[0].title : mail.length + ' new anime seasons and sequels'); } catch (e) { console.warn('Email problem: ' + (e.message || e)); }
+  if (added.length > 3) notify({ id: '', title: added.length + ' new seasons and sequels', body: added.map(function (a) { return a.title; }).join(', ').slice(0, 300) });
+  else added.forEach(function (a) { notify({ id: a.id, title: a.news ? 'New season announced' : 'Added to Plan to watch', body: a.body }); });
 }
 var lastAsk = {};
 function ask(q) {

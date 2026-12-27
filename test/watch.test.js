@@ -80,7 +80,7 @@ test('anime episodes are emailed on the minute, once, and only anime', async () 
 });
 test('sequels are found and announced with the app closed', async () => {
   const x = google(), ph = await phone(), parts = [M(1, 'A', '2010-01-01', 9), M(4, 'A4', day(NOW + 90 * D), 9)]; x.G.world = world({ movies: { 1: parts[0], 4: parts[1] }, sets: { 9: parts } }); x.post('push', { rev: 0, state: lib([mv(1, 'A', '2010-01-01', 9), 'done']), cfg: { tmdb: 'tmdbkey', country: 'IN' } }); x.post('pushSave', { sub: ph.sub }); x.g.tick();
-  assert.equal(x.post('pull').state.items.mv4.list, 'plan'); assert.equal((await ph.open(x.sent[0].o.payload)).body, 'A4, the sequel to A'); assert.ok(!x.files.f.includes('tmdbkey')); const asked = x.G.world.asked.length; x.G.t += 3e5; x.g.tick(); assert.equal(x.G.world.asked.length, asked); assert.ok(x.G.sleeps < 6e4);
+  assert.equal(x.post('pull').state.items.mv4.list, 'plan'); assert.equal((await ph.open(x.sent[0].o.payload)).body, 'A4, the sequel to A'); assert.ok(!x.files.f.includes('tmdbkey')); x.G.t += 3e5; x.g.tick(); const asked = x.G.world.asked.length; x.G.t += 3e5; x.g.tick(); assert.equal(x.G.world.asked.length, asked); assert.ok(x.G.sleeps < 6e4);
 });
 
 test('the helper avoids syntax that Google cannot save', () => { const s = fs.readFileSync(__dirname + '/../dist/google-helper.txt', 'utf8'); assert.doesNotMatch(s, /\b(0x[0-9a-f]+|\d+)n\b/i); });
@@ -89,11 +89,11 @@ test('the helper avoids syntax that Google cannot save', () => { const s = fs.re
 const PW = c => c.repeat(43), as = (x, k) => (d, o) => JSON.parse(x.g.doPost({ parameter: {}, postData: { contents: JSON.stringify({ k, do: d, ...o }) } }).t);
 const two = () => { const x = google(), any = as(x); x.post('account', { name: 'Owner', pass: PW('a') }); const code = x.post('invite').code, r = any('join', { code, name: 'sam', pass: PW('b'), email: 'sam@example.com' }); return { x, any, code, r, sam: as(x, r.token) }; };
 test('an old one-person helper keeps its link and library after the update', () => {
-  const x = google(); x.post('push', { rev: 0, state: lib([tv(1, 'Mine', []), 'watching']) }); assert.deepEqual(Object.keys(x.P).filter(k => /:/.test(k)), []); const r = x.post('pull'); assert.ok(r.state.items.tv1); assert.deepEqual(x.post('push', r).me, { v: 3, name: '', owner: true, email: '' });
+  const x = google(); x.post('push', { rev: 0, state: lib([tv(1, 'Mine', []), 'watching']) }); assert.deepEqual(Object.keys(x.P).filter(k => /:/.test(k)), []); const r = x.post('pull'); assert.ok(r.state.items.tv1); assert.deepEqual(x.post('push', r).me, { v: 4, name: '', owner: true, email: '' });
   x.post('account', { name: 'Owner', pass: PW('a') }); const l = as(x)('login', { name: ' OWNER ', pass: PW('a') }); assert.ok(as(x, l.token)('pull').state.items.tv1); assert.ok(!JSON.stringify(x.P).includes(PW('a')));
 });
 test('people cannot see or change each other\'s library', async () => {
-  const { x, any, code, r, sam } = two(); assert.deepEqual(r.me, { v: 3, name: 'sam', owner: false, email: 'sam@example.com' }); assert.match(any('join', { code, name: 'eve', pass: PW('c') }).error, /already used/);
+  const { x, any, code, r, sam } = two(); assert.deepEqual(r.me, { v: 4, name: 'sam', owner: false, email: 'sam@example.com' }); assert.match(any('join', { code, name: 'eve', pass: PW('c') }).error, /already used/);
   x.post('push', { rev: 0, state: lib([tv(1, 'Mine', []), 'watching']), cfg: { tmdb: 'tmdbkey' } }); assert.equal(sam('pull').state, null); sam('push', { rev: 0, state: lib([tv(2, 'Theirs', []), 'watching']) });
   assert.deepEqual(Object.keys(x.post('pull').state.items), ['tv1']); assert.deepEqual(Object.keys(sam('pull').state.items), ['tv2']); assert.equal(any('login', { name: 'sam', pass: PW('b') }).cfg.tmdb, 'tmdbkey');
   for (const c of ['invite', 'listPeople', 'removePerson']) assert.match(sam(c, { id: '' }).error, /Only the owner/); for (const k of [undefined, '', 'x', null, r.token.slice(1)]) assert.match(as(x, k)('pull').error, /no longer valid/);
@@ -204,4 +204,27 @@ test('an announced sequel with its own name is added early, then becomes the rea
 test('the helper tells you about a new season by notification and email', async () => {
   const x = google(), ph = await phone(); x.G.world = kumo(); x.post('push', { rev: 0, state: lib([tv(1, 'Kumo', [NOW - 900 * D], an), 'done', { seen: { '1x1': 1 } }]), cfg: {} }); x.post('pushSave', { sub: ph.sub }); x.G.mail.length = 0; x.g.tick();
   assert.equal(x.post('pull').state.items.tv1.list, 'plan'); const n = await ph.open(x.sent[0].o.payload); assert.equal(n.title, 'Added to Plan to watch'); assert.equal(n.body, 'Kumo: Kumo 2nd Season, expected Apr 2027'); assert.equal(x.G.mail.length, 1); assert.equal(x.G.mail[0].subject, 'Added to Plan to watch: Kumo');
+});
+
+/* Black Clover, 26 December 2026: the final season was announced the moment the second one ended. */
+const clover = o => world({ shows: { 1: S(1, 'Black Clover', [], an) }, mal: { 10: { mal_id: 10, title: 'Black Clover', type: 'TV' }, 11: { mal_id: 11, title: 'Black Clover 2nd Season', type: 'TV' }, 90: soon(90, 'Black Clover Final Season', 'Not available') }, rel: { 10: [11], 11: [90] }, ...o });
+const cloverTv = () => { const i = tv(1, 'Black Clover', [NOW - 900 * D], an); i.eps.push({ s: 2, n: 1, name: 'Final Declaration', at: iso(NOW - D), rt: 25 }); i.mal = { 1: 10, 2: 11 }; return i; };
+test('a final season is told within the hour, even while you are still watching, and moves once you have caught up', async () => {
+  for (const linked of [true, false]) { // also when its page is not linked to the season before it yet
+    const w = clover(linked ? {} : { rel: { 10: [11] } }), x = google(), ph = await phone(), s = lib([cloverTv(), 'watching', { seen: { '1x1': 1 } }], [tv(5, 'Other', [NOW - D]), 'watching']); s.sequels.checked = { tv1: NOW, tv5: NOW }; const last = w.mal[90]; delete w.mal[90]; w.rel[11] = []; x.G.world = w;
+    x.post('push', { rev: 0, state: s, cfg: {} }); x.post('pushSave', { sub: ph.sub }); for (let n = 0; n < 4; n++) { x.G.t += 3e5; x.g.tick(); } x.sent.length = 0; x.G.mail.length = 0;
+    w.mal[90] = last; if (linked) w.rel[11] = [90]; for (let n = 0; n < 13; n++) { x.G.t += 3e5; x.g.tick(); }
+    assert.equal(x.sent.length, 1); const n = await ph.open(x.sent[0].o.payload); assert.equal(n.title, 'New season announced'); assert.equal(n.body, 'Black Clover Final Season, no date yet. It goes to Plan to watch when you have caught up.'); assert.equal(x.G.mail[0].subject, 'New season announced: Black Clover');
+    const st = x.post('pull'); assert.equal(st.state.items.tv1.list, 'watching'); assert.equal(Object.keys(st.state.items).length, 2); assert.equal(st.state.items.tv1.coming.name, 'Black Clover Final Season');
+    st.state.items.tv1.seen['2x1'] = NOW; st.state.items.tv1.updated = NOW * 2; st.state.sequels.checked = {}; x.post('push', st); x.sent.length = 0; for (let n = 0; n < 12 * 31; n++) { x.G.t += 3e5; x.g.tick(); }
+    const end = x.post('pull').state; assert.equal(end.items.tv1.list, 'plan'); assert.equal(x.sent.length, 1);
+  }
+});
+test('unrelated new entries touch nothing', () => {
+  const w = clover(), s = lib([cloverTv(), 'watching', { seen: {} }]); assert.equal(sw.newsFor(s, [soon(91, 'Black Cat Diary'), soon(92, 'Clover Final Season'), { ...soon(93, 'Black Clover Final Season'), type: 'Music' }]).length, 0);
+  assert.equal(sw.newsFor(s, [soon(94, 'Black Clover: The Movie')]).length, 1); const r = run(s, w, { news: [soon(94, 'Black Clover: The Movie')] }); assert.equal(r.added.length, 0); // named alike but not linked: not added
+});
+test('an episode listed only after it came out is still told', async () => {
+  const x = google(), ph = await phone(); x.G.world = world(); const s = lib([tv(1, 'A', [NOW - 9 * D]), 'watching']); x.post('push', { rev: 0, state: s, cfg: {} }); x.post('pushSave', { sub: ph.sub }); x.g.tick(); x.G.t += 5 * 36e5; x.P.toldUntil = String(x.G.t); x.sent.length = 0;
+  const p = x.post('pull'); p.state.items.tv1.eps.push({ s: 1, n: 2, name: 'Late', at: iso(NOW + 36e5), rt: 24 }); p.state.items.tv1.fetched = NOW * 2; p.state.items.tv1.updated = NOW * 2; x.post('push', p); x.g.tick(); assert.equal(x.sent.length, 1); assert.match((await ph.open(x.sent[0].o.payload)).body, /S01 E02/); x.G.t += 3e5; x.g.tick(); assert.equal(x.sent.length, 1);
 });

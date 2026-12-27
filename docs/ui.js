@@ -440,15 +440,15 @@ function refresh(old, f) { applyFresh(old, f, now()); save(); }
 // While the app is open it can do the background check itself. With the Google helper connected, the helper does it.
 let sweeping = false;
 async function runSweep(force) {
-  if (DEMO || sweeping || importing || (!force && (S.sweptAt || 0) > now() - (local.helper ? 24 : 6) * 36e5)) return []; sweeping = true;
+  if (DEMO || sweeping || importing || (!force && (S.sweptAt || 0) > now() - (local.helper ? oldHelper() ? 24 : 72 : 6) * 36e5)) return []; sweeping = true;
   try {
     const stop = now() + 24e4, g = sweep(S, now(), { tmdb: Api.hasMovies(), country: local.country, more: () => now() < stop }); let r = g.next();
     while (!r.done) r = g.next(await Api.ask(r.value));
     const added = applySweep(S, r.value, now()); save();
-    const all = [...added, ...r.value.moved.map(m => m.it)];
-    if (all.length) toast(all.length === 1 ? 'New in Plan to watch: ' + T(all[0]) : all.length + ' new seasons and sequels in Plan to watch');
+    const all = [...added, ...[...r.value.moved, ...(r.value.news || [])].map(m => m.it)];
+    if (all.length) toast(all.length === 1 ? 'New season or sequel: ' + T(all[0]) : all.length + ' new seasons and sequels');
     if ((all.length || r.value.fresh.length) && ['home', 'calendar', 'lists'].includes(route) && !ui.edit && !$('#dlg').open) render();
-    return [...added.map(i => ({ i, text: 'Sequel to ' + (S.items[i.from] ? T(S.items[i.from]) : ''), when: (i.coming && i.coming.when) || i.year || 'No date yet' })), ...r.value.moved.map(m => ({ i: m.it, text: m.name, when: m.when || 'No date yet' }))];
+    return [...added.map(i => ({ i, text: 'Sequel to ' + (S.items[i.from] ? T(S.items[i.from]) : ''), when: (i.coming && i.coming.when) || i.year || 'No date yet' })), ...[...r.value.moved, ...(r.value.news || [])].map(m => ({ i: m.it, text: m.name, when: m.when || 'No date yet' }))];
   } finally { sweeping = false; }
 }
 
@@ -656,9 +656,9 @@ async function keepPush() { try { if (!local.push || !canPush() || Notification.
 // The service worker cannot read this page's settings, so leave it the helper's address.
 const linkWorker = () => store('readwrite', s => local.helper ? s.put({ url: local.helper, k: local.token }, 'link') : s.delete('link')).catch(() => { });
 let syncing = false, importing = false; // an import writes into S for minutes, so nothing may replace S meanwhile
-const HELPER = 3, oldHelper = () => !DEMO && !!local.helper && !!local.lastSync && !guest() && !((local.me && local.me.v) >= HELPER);
+const HELPER = 4, oldHelper = () => !DEMO && !!local.helper && !!local.lastSync && !guest() && !((local.me && local.me.v) >= HELPER);
 const updateSteps = () => h`<ol class="steps"><li><button class="btn soft" data-do="copyscript">Copy the latest helper script</button></li><li>Open your project at <a href="https://script.google.com/home" target="_blank" rel="noopener">script.google.com</a>, paste it over the old script and save.</li><li>Choose startEmails at the top and press Run.</li><li>Choose Deploy, Manage deployments, the pencil, Version: New version, Deploy.</li><li><button class="btn soft" data-do="sync">Check again</button></li></ol>`;
-const oldPanel = () => oldHelper() ? h`<div class="panel" id="old"><h3>Your Google script is an older version</h3><p>Until it is updated, watch history from your iPhone may not arrive here.</p>${updateSteps()}</div>` : '';
+const oldPanel = () => oldHelper() ? h`<div class="panel" id="old"><h3>Your Google script is an older version</h3><p>Until it is updated, ${local.me && local.me.v >= 3 ? 'new seasons are announced late, or not at all while you are still watching the current one' : 'watch history from your iPhone may not arrive here'}.</p>${updateSteps()}</div>` : '';
 async function syncNow(quiet) {
   if (!local.helper || local.expired || syncing || importing) return; syncing = true; const mineIs = local.token, had = seenKeys(), first = !local.lastSync; let got = null; paintFresh();
   try {

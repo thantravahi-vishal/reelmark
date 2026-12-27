@@ -25,7 +25,7 @@ function allowed(k) {
   who = ''; return false;
 }
 function tmdbKey() { return props().getProperty('tmdb') || as('', function () { return props().getProperty('tmdb'); }) || ''; }
-var VERSION = 3; // the app asks for the newest script when this is lower than it needs
+var VERSION = 4; // the app asks for the newest script when this is lower than it needs
 function about() { var p = person(); return { v: VERSION, name: p.name, owner: !who, email: who ? p.email || '' : '' }; }
 
 /* The app stretches the password before sending it, so this script never sees the password itself. */
