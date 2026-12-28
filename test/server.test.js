@@ -44,6 +44,11 @@ test('invites work here too, once, and new passwords log the old devices out', a
   const id = (await H.call(H.k, 'listPeople')).people[0].id, c2 = (await H.call(H.k, 'invite', { id })).code, r2 = await H.call(0, 'join', { code: c2, name: 'sis', pass: pass('y') }); assert.ok(r2.token !== r.token); assert.match((await H.call(r.token, 'pull')).error, /no longer/); assert.match((await H.call(0, 'login', { name: 'sis', pass: pass('z') })).error, /match/);
   const t = (await H.call(H.k, 'logoutOthers')).token; assert.match((await H.call(H.k, 'pull')).error, /no longer/); assert.match((await H.call(H.gk, 'adopt')).error, /no longer/); assert.ok((await H.call(t, 'pull')).state);
 });
+test('Google cannot be dropped while a library is only there', async () => {
+  const H = await moved(lib()), code = H.g.post('invite', { id: '' }).code; H.g.g.doPost({ parameter: {}, postData: { contents: JSON.stringify({ do: 'join', code, name: 'late', pass: pass('l') }) } });
+  assert.match((await H.call(H.k, 'leaveGoogle')).error, /Wait until late/); assert.deepEqual((await H.call(H.k, 'listPeople')).people, [{ id: '', name: 'late' }]); H.down = true; assert.match((await H.call(H.k, 'leaveGoogle')).error, /nothing was changed/); H.down = false;
+  assert.ok((await H.call(0, 'login', { name: 'late', pass: pass('l') })).token); assert.equal((await H.call(H.k, 'leaveGoogle')).me.google, false);
+});
 test('Google stays a safety copy: changes go both ways until it is switched off', async () => {
   const H = await moved(lib(show('tv1', 'One', 'watching', [1e12, 1.1e12])));
   let p = await H.call(H.k, 'pull'); p.state.items.tv2 = show('tv2', 'Two', 'plan', [], { updated: H.t }); assert.ok((await H.call(H.k, 'push', { rev: p.rev, state: p.state })).rev); assert.ok((await H.call(H.k, 'push', { rev: p.rev, state: p.state })).conflict);

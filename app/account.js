@@ -27,7 +27,7 @@ function viewLogin() {
   const joining = gate.mode === 'join';
   return h`<div class="entry"><div class="wall" aria-hidden="true"><div>${WALL.map(i => drawn({ id: 'w' + i, title: '' }))}</div></div><div class="login"><h1>${joining ? 'Create your account' : 'Log in to Reelmark'}</h1><p>${joining ? 'You were invited. Your library, notifications and history are your own.' : 'Your library follows you to every device you log in on.'}</p>
   <form data-form="${joining ? 'join' : 'login'}">${nameField(joining ? '' : local.me && local.me.name)}${passField(joining ? 'Password, 8 characters or more' : 'Password', joining ? 'new-password' : 'current-password')}
-  ${joining && !(CLOUD && gate.base === CLOUD) ? h`<label class="field">Email for new anime episodes (optional)<input id="a-mail" type="email" autocomplete="email"></label>` : ''}<p class="error" id="a-err" role="alert"></p><button class="btn gold">${joining ? 'Create account' : 'Log in'}</button></form>
+  <p class="error" id="a-err" role="alert"></p><button class="btn gold">${joining ? 'Create account' : 'Log in'}</button></form>
   <div class="alt">${joining ? h`<button data-do="mode" data-v="login">I already have an account</button>` : ''}<button data-do="solo">Use without an account</button></div></div></div>`;
 }
 function accountPanel() {
@@ -36,7 +36,6 @@ function accountPanel() {
   const me = local.me; if (!me) return h`<div class="panel"><h3>Your account</h3><p>To log in on other devices and invite people, your Google helper needs the newest script.</p><ol class="steps"><li><button class="btn soft" data-do="copyscript">Copy the latest helper script</button></li><li>Open your project at <a href="https://script.google.com/home" target="_blank" rel="noopener">script.google.com</a>, paste it over the old script and save.</li><li>Choose startEmails at the top and press Run.</li><li>Choose Deploy, Manage deployments, the pencil, Version: New version, Deploy.</li><li><button class="btn soft" data-do="sync">Check again</button></li></ol></div>`;
   if (!me.name) return h`<div class="panel"><h3>Create your login</h3><p>Choose a username and password. Then you can log in on your laptop and see this library there.</p><form data-form="account">${nameField()}${passField('Password, 8 characters or more', 'new-password')}<button class="btn">Create my login</button></form></div>`;
   return h`<div class="panel"><h3>Logged in as ${me.name}</h3><p>To use another device, open Reelmark there and log in with your username and password.</p><button class="btn soft" data-do="logout">Log out</button>
-  ${me.owner || onCloud() ? '' : h`<label class="field" style="margin-top:14px">Email for new anime episodes<input id="a-mail" type="email" autocomplete="email" data-mail="1" value="${me.email}"></label>`}
   <details><summary>Change username or password</summary><form data-form="account">${nameField(me.name)}${passField('New password, 8 characters or more', 'new-password')}<button class="btn soft">Save</button></form></details>
   <button class="btn soft" data-do="logoutothers">Log out my other devices</button></div>
   ${me.owner ? h`<div class="panel"><h3>People</h3><p>Everyone you invite has their own username, password and library. Nobody sees another person's titles in the app.</p><div id="people">${peopleRows()}</div><button class="btn" data-do="invite">${icon('plus')}Invite someone</button></div>` : ''}`;
@@ -57,8 +56,22 @@ async function moveOver() {
 let moveErr = '';
 function movedNote() {
   const m = local.moved; if (!m || !onCloud() || !(m.push || m.tracking)) return ''; loadAuto();
-  return h`<div class="panel" id="moved"><h3>Reelmark has moved to Cloudflare</h3><p>Your library came along. ${m.push && m.tracking ? 'Two things need you.' : 'One thing needs you.'}</p>${m.push ? h`<h4>Notifications</h4><p>They have to be turned on again.</p><button class="btn" data-do="pushon">Turn on</button>` : ''}${m.tracking ? h`<h4>Watch history</h4><p>In Scriptable, paste the new script over your Reelmark script. Until then, your history arrives up to half an hour late.</p><div class="row"><button class="btn" data-do="autocopy">Copy my script</button><button class="btn soft" data-do="movedone">I pasted it</button></div>` : ''}</div>`;
+  return h`<div class="panel" id="moved"><h3>Reelmark has moved to Cloudflare</h3><p>Your library came along. ${m.push && m.tracking ? 'Two things need you.' : 'One thing needs you.'}</p>${m.push ? h`<h4>Notifications</h4><p>They have to be turned on again.</p><button class="btn" data-do="pushon">Turn on</button>` : ''}${m.tracking ? h`<h4>Watch history</h4><p>In Scriptable, paste the new script over your Reelmark script. Until then, your history arrives up to half an hour late. After that, Reelmark stops using Google by itself.</p><div class="row"><button class="btn" data-do="autocopy">Copy my script</button><button class="btn soft" data-do="movedone">I pasted it</button></div>` : ''}</div>`;
 }
+/* Emails are gone, and Google only helps with the move. The Google script reads these two settings, so it goes quiet as well.
+   Google is dropped by itself once nothing is only there: the watch history comes to the new server and everyone invited has moved. */
+async function leaveGoogle() {
+  const st = S.settings; if (DEMO || !local.helper || local.expired || !local.lastSync || syncErr) return;
+  if (st.animeEmail !== false || st.dailyEmail !== false) { st.animeEmail = st.dailyEmail = false; st.updated = now(); save(); }
+  if (!onCloud() || !local.me || !local.me.owner || !local.me.google) return;
+  const pasted = local.moved && local.moved.tracking === undefined; if (Object.keys(local.beats || {}).length && !pasted) return;
+  try { if ((await helper('listPeople')).people.some(p => !p.id)) return; await leaveNow(); } catch (e) { } // tried again the next time the app opens
+}
+async function leaveNow() {
+  if (!await syncNow(true)) throw new Error('Your latest changes could not be saved just now. Try again in a minute.');
+  local.me = (await helper('leaveGoogle')).me; local.lastStep = true; saveLocal(); render();
+}
+const lastNote = () => !local.lastStep ? '' : h`<div class="panel" id="last"><h3>Reelmark no longer uses Google</h3><p>One last step: delete the old script, which may still send a monthly backup email.</p><ol class="steps"><li>Open <a href="https://script.google.com/home" target="_blank" rel="noopener">script.google.com</a> and find your Reelmark project.</li><li>Tap the three dots beside it, then Remove.</li></ol><p>Calendar, RSS and Siri links you copied before the move stop working then. Copy them again from Setup. The Reelmark folder in your Google Drive only holds old copies.</p><button class="btn soft" data-do="laststep">I removed it</button></div>`;
 let folks = null;
 const peopleRows = () => !folks ? h`<p class="dim">Loading…</p>` : folks.length ? h`${folks.map(p => !p.id ? h`<div class="person"><b>${p.name}</b><small>Not moved yet</small></div>` : h`<div class="person"><b>${p.name}</b><button class="btn soft" data-do="resetperson" data-id="${p.id}" data-v="${p.name}">New password</button><button class="btn soft" data-do="removeperson" data-id="${p.id}" data-v="${p.name}">Remove</button></div>`)}` : h`<p class="dim">Nobody else yet.</p>`;
 async function loadPeople() { try { folks = (await helper('listPeople')).people; if ($('#people')) $('#people').innerHTML = put(peopleRows()); } catch (e) { if ($('#people')) $('#people').textContent = e.message; } }
@@ -86,8 +99,8 @@ function choose(title, body, no, yes) { dialog(h`<h2>${title}</h2><p>${body}</p>
 async function signIn(kind) {
   if (gate.busy) return; const err = $('#a-err'), b = document.querySelector('form[data-form=' + kind + '] .btn'), label = b.textContent; err.textContent = '';
   try {
-    gate.busy = true; b.disabled = true; b.textContent = 'One moment…'; const base = kind === 'join' && gate.base || SERVER, was = local.me && local.me.name, c = await credentials(), mail = $('#a-mail') ? $('#a-mail').value.trim() : '';
-    const r = await call(base, kind === 'join' ? { do: 'join', code: gate.code, email: mail, ...c } : { do: 'login', ...c }); if (!r.token) throw new Error('This login is not set up yet. Update the Google helper first.');
+    gate.busy = true; b.disabled = true; b.textContent = 'One moment…'; const base = kind === 'join' && gate.base || SERVER, was = local.me && local.me.name, c = await credentials();
+    const r = await call(base, kind === 'join' ? { do: 'join', code: gate.code, ...c } : { do: 'login', ...c }); if (!r.token) throw new Error('This login is not set up yet. Update the Google helper first.');
     await enter(base, r, was); if (kind === 'join') welcome();
   } catch (e) { gate.busy = false; if ($('#a-err')) { $('#a-err').textContent = /no longer valid/.test(e.message) ? 'Logins are not switched on yet. The owner needs to update the Google script and deploy a new version.' : e.message; // what a script from before logins answers
       b.disabled = false; b.textContent = label; } else toast(e.message); }
@@ -112,18 +125,19 @@ Object.assign(DO, {
   mode(d) { gate.mode = d.v; render(); }, solo() { local.solo = true; saveLocal(); location.hash = '#home'; render(); }, choice(d) { if (chosen) chosen(!!d.v); },
   logout() { ask('Log out?', 'Your library stays in your account and is removed from this device.', 'Log out', async () => { $('#dlg').close(); toast('Saving your latest changes…'); try { await logout(); } catch (e) { toast(e.message); } }); },
   logoutothers() { ask('Log out your other devices?', 'They will need your password again. Calendar, RSS and auto-tracking links you copied before stop working, so copy them again.', 'Log them out', async () => { $('#dlg').close(); try { local.token = (await helper('logoutOthers')).token; saveLocal(); linkWorker(); toast('Your other devices are logged out'); } catch (e) { toast(e.message); } }); },
-  movedone() { delete local.moved.tracking; saveLocal(); render(); },
+  movedone() { delete local.moved.tracking; saveLocal(); render(); return leaveGoogle(); },
   async leavegoogle() {
     const left = (await helper('listPeople')).people.filter(p => !p.id).map(p => p.name); if (left.length) return toast('Wait until ' + left.join(' and ') + ' opened Reelmark once. Their library is still only on Google.');
     if (local.moved && local.moved.tracking) return toast('First paste the new script in Scriptable. The note is on Home.');
-    ask('Stop using Google?', 'Reelmark takes one last look for changes there, then never contacts it again. Your lists and history stay as they are.', 'Stop using it', async () => { $('#dlg').close(); toast('Taking a last look…'); local.me = (await helper('leaveGoogle')).me; saveLocal(); render(); dialog(h`<h2>Google is no longer used</h2><p>To stop its emails as well:</p><ol class="steps"><li>Open <a href="https://script.google.com/home" target="_blank" rel="noopener">script.google.com</a> and find your Reelmark project.</li><li>Tap the three dots beside it, then Remove.</li></ol><p>Calendar, RSS and Siri links you copied before the move stop working then. Copy them again from Setup.</p><p>The Reelmark folder in your Google Drive holds old copies of your library. Keep it or delete it, as you like.</p><div class="row end"><button class="btn" data-do="close">Done</button></div>`); }); },
+    ask('Stop using Google?', 'Reelmark takes one last look for changes there, then never contacts it again. Your lists and history stay as they are.', 'Stop using it', async () => { $('#dlg').close(); toast('Taking a last look…'); await leaveNow(); });
+  },
+  laststep() { delete local.lastStep; saveLocal(); render(); },
   async invite(d, el) { el.disabled = true; try { await sendInvite('', 'Join me on Reelmark. This link works once, for 7 days:'); } finally { el.disabled = false; } },
   resetperson(d) { ask('New password for ' + d.v + '?', 'You will get a link to send them. They choose a new password with it, and their other devices are logged out.', 'Make the link', async () => { $('#dlg').close(); try { await sendInvite(d.id, 'Choose a new Reelmark password for ' + d.v + '. This link works once, for 7 days:'); } catch (e) { toast(e.message); } }); },
   removeperson(d) { ask('Remove ' + d.v + '?', 'They can no longer log in. ' + (onCloud() ? 'Their library is deleted from the server. Their own devices keep what is on them.' : 'Their library stays as a file in the Reelmark folder of your Google Drive.'), 'Remove', async () => { $('#dlg').close(); try { folks = (await helper('removePerson', { id: d.id })).people; render(); } catch (e) { toast(e.message); } }); },
 });
 document.addEventListener('change', async e => {
   const t = e.target; if (t.dataset.show) $('#' + t.dataset.show).type = t.checked ? 'text' : 'password';
-  if (t.dataset.mail) try { local.me = (await helper('setEmail', { email: t.value.trim() })).me; saveLocal(); toast(local.me.email ? 'Emails will go to ' + local.me.email : 'Emails are off'); } catch (x) { toast(x.message); }
 });
 document.addEventListener('submit', async e => {
   const f = e.target.dataset.form; if (f === 'login' || f === 'join') return signIn(f); if (f !== 'account') return;
@@ -137,5 +151,5 @@ VIEWS.login = [viewLogin, 'Reelmark'];
   if (!local.country) local.country = (navigator.language.split('-')[1] || 'US').toUpperCase();
   try { const s = await store('readonly', s => s.get('state')); if (s) S = Object.assign(newState(), s, { settings: Object.assign(newState().settings, s.settings) }); else if (DEMO) S = window.DemoApi.seed(); } catch (e) { if (DEMO) S = window.DemoApi.seed(); }
   takeLink(); render();
-  if (!DEMO) { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { }); if (local.helper) { await moveServer(); await syncNow(true); keepPush(); } runSweep(); }
+  if (!DEMO) { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { }); if (local.helper) { await moveServer(); if (await syncNow(true)) await leaveGoogle(); keepPush(); } runSweep(); }
 })();

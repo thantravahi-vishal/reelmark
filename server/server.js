@@ -6,8 +6,9 @@
    It took over from a Google script. The first time someone opens the app or logs in, this server asks the Google script whether
    the login is right and copies that person's library. After that both are kept in step until the owner switches Google off.
    ============================================================ */
-const VERSION = 6, MAX_PEOPLE = 11, OWNER = 'owner', MIN = 6e4, HOUR = 36e5;
+const VERSION = 7, MAX_PEOPLE = 11, OWNER = 'owner', MIN = 6e4, HOUR = 36e5;
 const GONE = 'This helper link is no longer valid.'; // the app logs a device out when it reads "no longer valid"
+const LATER = 'Google did not answer just now, so nothing was changed. Try again in a few minutes.';
 const WAIT_MAX = 400, WAIT_WARN = 300;
 const ASKS = 30, ASKS_MAX = 42; // the free plan allows 50 outside requests in one run; the rest is left for sending notifications
 
@@ -148,13 +149,18 @@ export class House {
       if (r.notes.length) m.set('googleNotes', Math.max(last, ...r.notes.map(n => n.t))); if (news.length) await this.notify(id, news);
     } catch (e) {
       const bad = m.get('googleBad', 0) + 1; m.set('googleBad', bad); m.set('nextGoogle', Date.now() + Math.min(12, bad) * HOUR);
-      if (/no longer valid/.test(e.message)) m.set('google', null); // that login was renewed or the script reset: nothing left to follow
+      if (/no longer valid/.test(e.message)) { m.set('google', null); m.set('googleBad', null); } // that login was renewed or the script reset: nothing left to follow
       console.warn('Google: ' + e.message);
     }
   }
   async leaveGoogle(id) { // one last look, then this server stands alone
-    this.ownerOnly(id); for (const p of this.people()) if (this.my(p.id).get('google')) await this.bridge(p.id);
-    if (this.people().some(p => this.my(p.id).get('googleBad'))) throw new Error('Google did not answer just now, so nothing was changed. Try again in a few minutes.');
+    this.ownerOnly(id); const k = this.my(OWNER).get('google'), gone = this.get('removed', []);
+    if (k) { // nobody's library may be only there
+      const r = await this.askGoogle({ do: 'listPeople', k }).catch(e => ({ error: e.message })); if (r.error && !/no longer valid/.test(r.error)) throw new Error(LATER);
+      const left = (r.people || []).map(p => p.name).filter(n => n && !gone.includes(n) && !this.people().some(p => p.gname === n)); if (left.length) throw new Error('Wait until ' + left.join(' and ') + ' opened Reelmark once. Their library is still only on Google.');
+    }
+    for (const p of this.people()) if (this.my(p.id).get('google')) await this.bridge(p.id);
+    if (this.people().some(p => this.my(p.id).get('googleBad'))) throw new Error(LATER);
     this.set('googleOff', true); for (const p of this.people()) this.my(p.id).set('google', null); return { me: this.about(id) };
   }
 
@@ -229,7 +235,7 @@ export class House {
   }
   async read(q) {
     if (q.state && (q.code || q.error)) return this.malReturn(q);
-    if (!q.k) return page('Your Reelmark server is running', 'You can close this page and open Reelmark.');
+    if (!q.k) return page('Your Reelmark server is running', 'You can close this page and open Reelmark. Version ' + VERSION + '.');
     const id = this.who(q.k); if (!id) return json({ error: GONE }); this.zone(id);
     if (q.f === 'scrobble') return json(await this.scrobble(id, q)); if (q.f === 'say') return text(this.say(id, q.q));
     const s = this.library(id) || lib.newState(), now = Date.now();
