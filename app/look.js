@@ -48,6 +48,6 @@ const Look = (() => {
     THEMES, ACCENTS, FONTS, SIZES, ZOOM, MOVES, canZoom, loadFont, still, get: () => v,
     intro: () => v.intro && !still(),
     set(k, x) { v = clean({ ...v, [k]: x }); save(); }, reset() { v = { ...START }; save(); },
-    enter(el) { const e = ENTER[v.move]; if (e && el && el.animate && !still()) el.animate(e, { duration: 260, easing: 'cubic-bezier(.2,.7,.2,1)' }); },
+    enter(el) { const e = ENTER[v.move]; if (e && el && el.animate && !still()) el.animate(e, { duration: 170, easing: 'cubic-bezier(.2,.7,.2,1)' }); },
   };
 })();

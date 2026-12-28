@@ -49,7 +49,7 @@
     async read(from) {
       const n = +from || 0, got = await many(from ? 6 : 2, i => this.page(n + i)), items = [];
       for (const x of got.flat()) {
-        if (x.duration > 0 && x.bookmark > 0 && x.bookmark < x.duration * DONE) continue;
+        if (x.duration > 0 && x.bookmark > 0 ? x.bookmark < x.duration * DONE : !x.seriesTitle) continue; // a film you only started is listed too, so it needs proof
         const show = x.seriesTitle, name = x.episodeTitle || ''; if (!show) { if (x.title) items.push([x.title, 0, 0, '', x.date || 0]); continue; }
         const rest = String(x.title || '').replace(show, ''), season = x.seasonDescriptor || (/(?:season|series|part|volume|book)\s+\d+/i.exec(rest) || [''])[0];
         items.push([show, digits(season) || 1, /^\W*(?:episode|chapter|ep\.?)\s+\d+/i.test(name) ? digits(name) : 0, name, x.date || 0]);

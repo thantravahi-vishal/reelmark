@@ -47,7 +47,7 @@ async function tell(title, body) { console.log(title + '. ' + body); const n = n
 async function history(web, since, mine = '') { const r = await readFrom(web, SITES[name][0].match(/^https:\/\/[^\/]+/)[0] + '/robots.txt', since, mine); return r.error ? readFrom(web, SITES[name][0], since, mine) : r; }
 async function readFrom(web, page, since, mine) {
   try { await web.loadURL(page); } catch (e) { return { error: String(e.message || e) }; }
-  return JSON.parse(await web.evaluateJavaScript('(() => {' + PAGE + '\n' + name + '.history(' + since + ', ' + JSON.stringify(mine) + ').then(l => completion(JSON.stringify({ list: l })), e => completion(JSON.stringify({ error: String(e.message || e) }))); })(); 0', true));
+  return JSON.parse(await web.evaluateJavaScript('(() => {' + PAGE + '\n' + 'const unsure = []; ' + name + '.history(' + since + ', ' + JSON.stringify(mine) + ', unsure).then(l => completion(JSON.stringify({ list: l, unsure })), e => completion(JSON.stringify({ error: String(e.message || e) }))); })(); 0', true));
 }
 const post = body => { const r = new Request(ACCOUNT.url + '?f=scrobble&k=' + encodeURIComponent(ACCOUNT.k)); r.method = 'POST'; r.headers = { 'Content-Type': 'text/plain' }; r.body = JSON.stringify(body); return r.loadString(); };
 async function send(items) {
@@ -78,21 +78,25 @@ async function run() {
   }
   if (r.error) throw new Error('The ' + name + ' history could not be read (' + r.error + ').');
   if (name !== 'Crunchyroll') {
-    if (r.list.length && !Keychain.contains(SURE)) { // nothing is marked until the person has seen whose history it is
+    const seen = r.list.concat(r.unsure || []); if (seen.length && !Keychain.contains(SURE)) { // nothing is marked until the person has seen whose history it is
       if (!inApp) throw new Error('Open Scriptable and run Reelmark there once, to confirm your ' + name + ' profile.');
-      const some = r.list.slice(0, 6).map(i => i.type === 'movie' ? i.title : i.title + ' S' + i.season + ' E' + i.episode).join('\n');
+      const some = seen.slice(0, 6).map(i => i.type === 'movie' ? i.title : i.title + ' S' + i.season + ' E' + i.episode).join('\n');
       if (await ask('Did you watch these?', some, 'Yes, mark them', 'No, wrong profile') !== 0) { if (shared && Keychain.contains(MINE)) Keychain.remove(MINE); if (!shared && Keychain.contains(KEY)) Keychain.remove(KEY); throw new Error('Nothing was marked. Run it again and choose your own ' + name + ' profile.'); }
       Keychain.set(SURE, '1'); shown = true;
     }
     if (shared) Keychain.set(MINE, mine);
   }
-  const list = r.list.map(i => ({ ...i, service: name })).sort((a, b) => a.at - b.at), n = { marked: 0, known: 0, waiting: 0, none: 0 }, done = [];
+  const label = i => i.type === 'movie' ? i.title : i.title + ' S' + i.season + ' E' + i.episode, doubt = (r.unsure || []).filter(i => i.at > recent), hold = Math.min(Infinity, ...doubt.map(i => i.at - 1));
+  const SENT = 'reelmark sent ' + name, sent = Keychain.contains(SENT) ? JSON.parse(Keychain.get(SENT)) : [];
+  const list = r.list.filter(i => !sent.includes(i.at)).map(i => ({ ...i, service: name })).sort((a, b) => a.at - b.at), n = { marked: 0, known: 0, waiting: 0, none: 0 }, done = [];
   for (let i = 0; i < list.length; i += 20) {
     const some = list.slice(i, i + 20); (await send(some)).forEach((x, k) => { n[x in n ? x : 'none']++; if (x === 'marked') done.push(some[k].type === 'movie' ? some[k].title : some[k].title + ' S' + some[k].season + ' E' + some[k].episode); });
-    Keychain.set(KEY, String(some[some.length - 1].at)); // only what has arrived counts as done
+    Keychain.set(KEY, String(Math.max(since, Math.min(hold, some[some.length - 1].at)))); // only what has arrived counts as done, and a title that may not be finished is looked at again next time
+    if (hold < Infinity) { sent.push(...some.map(i => i.at)); Keychain.set(SENT, JSON.stringify(sent.slice(-200))); } // without sending the others twice
   }
   if (!Keychain.contains(KEY)) Keychain.set(KEY, String(since)); // it worked, even with nothing to read
-  const more = [n.waiting ? n.waiting + ' more will be added when you open Reelmark.' : '', n.none ? n.none + ' not found in your library.' : ''].filter(Boolean).join(' ');
+  const TOLD = 'reelmark unsure ' + name, told = Keychain.contains(TOLD) ? JSON.parse(Keychain.get(TOLD)) : [], fresh = doubt.filter(i => !told.includes(label(i))).map(label); if (fresh.length) Keychain.set(TOLD, JSON.stringify(told.concat(fresh).slice(-60))); // said once for each
+  const more = [fresh.length ? name + ' does not say how far you got in ' + fresh.slice(0, 5).join(', ') + '. Mark it in Reelmark if you finished it.' : '', n.waiting ? n.waiting + ' more will be added when you open Reelmark.' : '', n.none ? n.none + ' not found in your library.' : ''].filter(Boolean).join(' ');
   said.push(done.length ? done.length + ' marked from ' + name + ': ' + done[done.length - 1] : 'Up to date with ' + name);
   if (n.known) extra.push(n.known + ' from ' + name + ' were marked before.'); if (more) extra.push(name + ': ' + more);
   if (done.length || more) await tell(done.length ? done.length + ' marked from ' + name : name + ' history read', [done.slice(-5).join(', '), more].filter(Boolean).join('. '));

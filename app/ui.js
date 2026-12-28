@@ -13,8 +13,10 @@ const icon = n => raw(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><pa
 // Anime first, then movies, then TV. Sorting is stable, so the order inside each kind stays.
 const kindRank = i => Object.keys(KINDS).indexOf(i.kind), animeFirst = (list, of = x => x) => list.slice().sort((a, b) => kindRank(of(a)) - kindRank(of(b)));
 const T = it => titleOf(it, it.kind === 'anime' ? S.settings.titleLang : 'en');
-const fmtDay = t => new Date(t).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
-const fmtTime = t => new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+// One formatter each, kept: making a new one for every date is what made long pages slow to open.
+const dayF = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short' }), timeF = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }), monthF = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+const fmtDay = t => dayF.format(new Date(t));
+const fmtTime = t => timeF.format(new Date(t));
 const dur = m => m >= 1440 ? Math.floor(m / 1440) + 'd ' + Math.round(m % 1440 / 60) + 'h' : m >= 60 ? Math.floor(m / 60) + 'h ' + Math.round(m % 60) + 'm' : Math.round(m) + 'm';
 const plural = (n, w) => n.toLocaleString() + ' ' + w + (n === 1 ? '' : 's');
 const uid = () => now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -35,7 +37,7 @@ function drawn(it) {
   const long = Math.max(...lines.map(l => l.length)), fs = Math.min(18, 190 / Math.max(long, 6));
   return raw(`<svg viewBox="0 0 160 240" preserveAspectRatio="xMidYMid slice" role="img" aria-label="${esc(T(it))}"><rect width="160" height="240" fill="${a}"/>${art}<g class="cap"><rect y="${236 - lines.slice(0, 4).length * fs * 1.2 - 10}" width="160" height="200" fill="${a}"/><g fill="${d}" font-family="Outfit,Arial,sans-serif" font-weight="800" font-size="${fs}">${lines.slice(0, 4).map((l, i, x) => `<text x="12" y="${230 - (x.length - 1 - i) * fs * 1.2}">${esc(l)}</text>`).join('')}</g></g></svg>`);
 }
-const poster = it => h`<span class="poster">${it.img && /^https:/.test(it.img) ? h`<img src="${it.img}" alt="" loading="lazy" data-id="${it.id}" data-title="${it.title}">` : drawn(it)}</span>`;
+const poster = it => h`<span class="poster">${it.img && /^https:/.test(it.img) ? h`<img src="${it.img}" alt="" loading="lazy" decoding="async" data-id="${it.id}" data-title="${it.title}">` : drawn(it)}</span>`;
 const glow = it => h`<span class="glow" aria-hidden="true">${poster(it)}</span>`; // the poster as coloured light behind it
 addEventListener('error', e => { const i = e.target; if (i.tagName === 'IMG' && i.dataset.id) i.outerHTML = drawn({ id: i.dataset.id, title: i.dataset.title }).s; }, true);
 
@@ -111,7 +113,7 @@ const keyCard = () => h`<div class="panel" style="margin-top:14px"><h3>Turn on m
 function clock(t) { let s = Math.max(0, Math.floor((t - now()) / 1000)); const p = [[Math.floor(s / 86400), 'days'], [Math.floor(s % 86400 / 3600), 'hours'], [Math.floor(s % 3600 / 60), 'min']]; if (!p[0][0]) { p.shift(); p.push([s % 60, 'sec']); } return h`${p.map(x => h`<span><b>${pad(x[0])}</b>${x[1]}</span>`)}`; }
 setInterval(() => document.querySelectorAll('[data-t]').forEach(e => { e.innerHTML = clock(+e.dataset.t); }), 1000);
 /* A poster for the sideways rows: year and public rating on it, how far you are, and a short label when there is something to know. */
-const monthDay = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+const monthDay = t => monthF.format(new Date(t));
 function label(it, e) {
   const today = localDay(now()), day = it.premiered || ''; if (isMovie(it)) return day > today ? 'Coming soon' : day > localDay(now() - 30 * DAY) ? 'New release' : '';
   if (!eps(it).length) return day > today ? 'Coming soon' : ''; const p = progress(it, now()), left = p.aired - p.seen, more = upcomingEp(it, now()); e = e || nextEp(it, now());
@@ -528,8 +530,8 @@ function paintNav(x, sub) {
   const end = `translateX(${left(to)}px)`; g.style.width = to.offsetWidth + 'px'; g.style.transform = end;
   if (was && was !== to && g.animate && !Look.still()) { // it stretches on the way, then settles
     const a = Math.min(left(was), left(to)), wide = Math.max(left(was) + was.offsetWidth, left(to) + to.offsetWidth) - a, w = to.offsetWidth + 'px';
-    g.animate([{ transform: `translateX(${left(was)}px)`, width: was.offsetWidth + 'px' }, { transform: `translateX(${a}px)`, width: wide * .92 + 'px', offset: .4 }, { transform: `translateX(${left(to) + (left(to) > left(was) ? 4 : -4)}px)`, width: w, offset: .78 }, { transform: end, width: w }], { duration: 380, easing: 'ease-out' });
-    to.querySelector('svg').animate([{ transform: 'scale(.8)' }, { transform: 'scale(1.18)', offset: .6 }, { transform: 'none' }], { duration: 380, easing: 'ease-out' });
+    g.animate([{ transform: `translateX(${left(was)}px)`, width: was.offsetWidth + 'px' }, { transform: `translateX(${a}px)`, width: wide * .92 + 'px', offset: .4 }, { transform: `translateX(${left(to) + (left(to) > left(was) ? 4 : -4)}px)`, width: w, offset: .78 }, { transform: end, width: w }], { duration: 260, easing: 'ease-out' });
+    to.querySelector('svg').animate([{ transform: 'scale(.8)' }, { transform: 'scale(1.18)', offset: .6 }, { transform: 'none' }], { duration: 260, easing: 'ease-out' });
   }
 }
 addEventListener('resize', () => { if (route) paintNav(route, /^[tl]-/.test(route)); });
@@ -537,32 +539,44 @@ addEventListener('resize', () => { if (route) paintNav(route, /^[tl]-/.test(rout
 /* A tap you can feel. iPhones give a web page one way to do this: the tick of their own on/off switch, when a finger really taps its label.
    So the bar and the mark buttons carry an invisible label with a hidden switch. Android has a vibration call. */
 const FEEL = '.sw, .ink, #nav a, #top, .tops a, .stub, .chk, .chip, .seg button, #refresh, .btn.gold[data-do], .tool:not([data-do=share])', SWITCH = 'switch' in HTMLInputElement.prototype && navigator.maxTouchPoints > 0;
-function arm() {
-  document.querySelectorAll(FEEL).forEach(b => {
+function arm(all) {
+  all.forEach(b => {
     if (b.closest('form') || b.querySelector(':scope > .hx')) return; const l = document.createElement('label'), i = document.createElement('input');
     l.className = 'hx'; l.setAttribute('aria-hidden', 'true'); i.type = 'checkbox'; i.setAttribute('switch', ''); i.tabIndex = -1; l.append(i); b.append(l);
   });
 }
 if (SWITCH) {
-  let due = 0; new MutationObserver(() => { if (!due) due = requestAnimationFrame(() => { due = 0; arm(); }); }).observe(document.body, { childList: true, subtree: true });
+  let due = 0; const fresh = new Set(), look = () => { due = 0; const all = new Set(); fresh.forEach(n => { if (!n.isConnected) return; if (n.matches(FEEL)) all.add(n); n.querySelectorAll(FEEL).forEach(b => all.add(b)); }); fresh.clear(); arm(all); }; // only what is new on the page, not the whole page each time
+  fresh.add(document.body); due = requestAnimationFrame(look); new MutationObserver(l => { l.forEach(r => { if (r.target.matches(FEEL)) fresh.add(r.target); r.addedNodes.forEach(n => { if (n.nodeType === 1 && n.className !== 'hx') fresh.add(n); }); }); if (!due && fresh.size) due = requestAnimationFrame(look); }).observe(document.body, { childList: true, subtree: true });
   ['click', 'input', 'change'].forEach(n => addEventListener(n, e => { if (e.target.matches && e.target.matches('.hx input')) e.stopImmediatePropagation(); }, true)); // the switch's own events mean nothing to the app
 }
 let route = '', trail = 0; const scrolls = {};
+/* A new page shows at once with what fits on the screen. The rest of each long row and list follows, one row for each frame, so a tap is never kept waiting. */
+function later(page, tall) {
+  const rest = []; page.querySelectorAll(tall ? '.shelf, .grid, .stack' : '.shelf').forEach((box, i) => {
+    const n = !box.matches('.shelf') ? 15 : tall && i > 2 ? 1 : 6; // one card holds the height of a row further down
+    if (box.children.length < n + 3) return; const f = document.createDocumentFragment(), last = box.children[n - 1]; while (last.nextSibling) f.append(last.nextSibling); rest.push([box, last, f]);
+  });
+  const step = () => { const x = rest.shift(); if (!x) return; if (x[0].isConnected && x[0].lastChild === x[1]) x[0].append(x[2]); if (rest.length) requestAnimationFrame(step); }; // a row that was drawn again meanwhile is complete already
+  if (rest.length) requestAnimationFrame(() => setTimeout(step));
+}
 function render() {
   if (gated() && location.hash !== '#login') history.replaceState(null, '', '#login');
   const x = location.hash.slice(1) || 'home', same = x === route; if (!same) { scrolls[route] = scrollY; Object.assign(ui, { shown: 60, edit: false, moreUp: '', season: null, allEps: '', about: '' }); ui.picked.clear(); route = x; }
   const y = scrollY, id = x.slice(2), sub = /^[tl]-/.test(x), v = VIEWS[x] || VIEWS.home, l = x[0] === 'l' && sub ? S.lists[id] : null, open = same && document.querySelector('details[open]') ? [...document.querySelectorAll('details')].map(d => d.open) : null;
   const tops = sub ? null : TOPS.find(g => g.some(t => t[0] === x)) || (VIEWS[x] ? null : TOPS[0]), slid = {}; document.querySelectorAll('.shelf[id]').forEach(e => { slid[e.id] = e.scrollLeft; });
   const heatX = $('#heat') ? $('#heat').scrollLeft : 1e4;
+  document.body.classList.toggle('gate', x === 'login'); paintNav(x, sub); // measured before the page changes, or the phone has to lay everything out twice
   $('#bar').innerHTML = h`<div>${sub || v[2] && !tops ? h`<button data-do="back" data-up="${sub && x[0] === 'l' ? 'mylists' : v[2] || 'home'}" aria-label="Back">${icon('back')}</button>` : ''}${!sub && v[1] === 'Reelmark' ? h`<h1 class="name"><b>Reel</b><span>mark</span></h1>` : h`<h1>${sub ? (x[0] === 't' ? '' : l ? l.name : 'Favourites') : v[1]}</h1>`}${DEMO && !sub ? h`<span class="try">Preview with made-up titles</span>` : ''}${canRefresh() && !sub ? h`<button id="refresh" class="${syncing ? 'spin' : ''}" data-do="refresh" aria-label="Refresh">${icon('again')}</button>` : ''}${tops || x === 'discover' ? h`<a href="#you" aria-label="You, stats and setup">${icon('you')}</a>` : ''}</div>${tops ? h`<nav class="tops" aria-label="Your library">${tops.map(([k, n]) => h`<a href="#${k}" ${raw(k === x ? 'aria-current="page"' : '')}>${n}</a>`)}</nav>` : ''}`.s;
-  $('#view').innerHTML = (sub ? (x[0] === 't' ? viewTitle(id) : viewList(id)) : v[0]()).s;
-  document.body.classList.toggle('gate', x === 'login'); document.body.classList.toggle('art', !!$('.hero1')); if (x === 'setup' && local.me && local.me.owner && !DEMO) loadPeople();
-  paintNav(x, sub); document.body.classList.toggle('stage', x === 'discover'); if (!same) document.body.classList.remove('down');
+  const to = same ? y : sub ? 0 : [...TABS, ...TOPS.flat()].some(t => t[0] === x) ? scrolls[x] || 0 : 0, page = document.createElement('template');
+  page.innerHTML = (sub ? (x[0] === 't' ? viewTitle(id) : viewList(id)) : v[0]()).s; if (!same) later(page.content, !to); $('#view').replaceChildren(page.content);
+  document.body.classList.toggle('art', !!$('.hero1')); if (x === 'setup' && local.me && local.me.owner && !DEMO) loadPeople();
+  document.body.classList.toggle('stage', x === 'discover'); if (!same) document.body.classList.remove('down');
   if (open) document.querySelectorAll('details').forEach((d, i) => { if (open[i] !== undefined) d.open = open[i]; });
   if ($('#heat')) $('#heat').scrollLeft = heatX;
   const row = $('#seasons'), cur = row && row.querySelector('[aria-pressed=true]'); if (cur) row.scrollLeft = cur.offsetLeft - row.offsetLeft - (row.clientWidth - cur.offsetWidth) / 2;
   if (!same) Look.enter($('#view'));
-  scrollTo(0, same ? y : sub ? 0 : [...TABS, ...TOPS.flat()].some(t => t[0] === x) ? scrolls[x] || 0 : 0);
+  scrollTo(0, to);
   if (same) document.querySelectorAll('.shelf[id]').forEach(e => { if (slid[e.id]) e.scrollLeft = slid[e.id]; });
   if ($('#pick-anime')) loadPicks();
   if (x === 'search' && ui.find) runSearch();

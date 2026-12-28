@@ -4,12 +4,13 @@ const num = v => v === '' || v == null || isNaN(v) ? null : +v;
 const getJson = async (url, o) => { const r = await fetch(url, { credentials: 'include', ...o }); if (!r.ok) throw new Error('answer ' + r.status); return r.json(); };
 
 const Netflix = {
-  known: {}, mine: '', // mine: the id of one chosen profile, or empty for the active one
+  known: {}, far: {}, mine: '', // mine: the id of one chosen profile, or empty for the active one
   async info(id) {
     if (this.known[id]) return this.known[id];
     const v = (await getJson('https://www.netflix.com/nq/website/memberapi/release/metadata?movieid=' + id)).video; if (!v) return null;
-    if (v.type !== 'show') return this.known[id] = { type: 'movie', title: v.title, year: num(v.year) };
-    for (const s of v.seasons || []) for (const e of s.episodes || []) this.known[e.id || e.episodeId] = { type: 'episode', title: v.title, season: num(s.seq), episode: num(e.seq), name: e.title || '' };
+    const at = x => ({ long: num(x.runtime) || 0, left: x.bookmark || {} }); // the whole length, and where the profile that is open now stopped
+    if (v.type !== 'show') { this.far[id] = at(v); return this.known[id] = { type: 'movie', title: v.title, year: num(v.year) }; }
+    for (const s of v.seasons || []) for (const e of s.episodes || []) this.far[e.id || e.episodeId] = at(e), this.known[e.id || e.episodeId] = { type: 'episode', title: v.title, season: num(s.seq), episode: num(e.seq), name: e.title || '' };
     return this.known[id] || (this.known[v.currentEpisode] && String(v.id) === String(id) ? this.known[v.currentEpisode] : null);
   },
   // The history page's own request. It needs the profile's id, which the page names.
@@ -18,11 +19,21 @@ const Netflix = {
     const j = await getJson('https://www.netflix.com/api/aui/pathEvaluator/web/%5E2.0.0?method=call&callPath=' + encodeURIComponent('["aui","viewingActivity",' + pg + ',20]') + '&falcor_server=0.1.0', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'x-netflix.request.routing': '{"path":"/nq/aui/endpoint/%5E1.0.0-web/pathEvaluator","control_tag":"auinqweb"}' }, body: 'param=' + encodeURIComponent(JSON.stringify({ guid: this.guid })) });
     return j.jsonGraph.aui.viewingActivity.value.viewedItems || [];
   },
-  async history(since, mine) {
-    const out = []; this.guid = ''; this.mine = mine || '';
+  /* How much of one history row was watched, from 0 to 1, or null when Netflix does not say. A film you only started is in the history too.
+     The length in the row is not trusted alone: the title's own length counts when it is longer. */
+  share(x) {
+    const f = this.far[x.movieID] || { long: 0, left: {} }, long = Math.max(num(x.duration) || 0, f.long), w = num(f.left.watchedDate) || 0, when = w < 1e11 ? w * 1000 : w;
+    const at = x.bookmark > 0 ? +x.bookmark : f.left.offset > 0 && Math.abs(when - x.date) < 72e5 ? +f.left.offset : 0; // the second one only if it is about this same viewing, not another profile's
+    return at && long ? at / long : null;
+  },
+  // `unsure` collects what may not be finished, for whoever wants to say so.
+  async history(since, mine, unsure = []) {
+    const out = [], later = {}; this.guid = ''; this.mine = mine || ''; this.known = {}; this.far = {};
     for (let pg = 0; pg < 5; pg++) {
       const l = await this.part(pg);
-      for (const x of l) { if (!(x.date > since)) return out; if (x.duration && x.bookmark != null && x.bookmark < x.duration * .85) continue; const i = await this.info(x.movieID); if (i) out.push({ ...i, at: x.date }); }
+      for (const x of l) { if (!(x.date > since)) return out; if (x.duration > 0 && x.bookmark > 0 && x.bookmark < x.duration * .85) continue; const i = await this.info(x.movieID); if (!i) continue;
+        const p = this.share(x), n = i.season * 1e4 + i.episode, next = i.type === 'episode' && later[i.title] > n; if (i.type === 'episode') later[i.title] = Math.max(later[i.title] || 0, n); // newest first: a later episode was started after this one
+        if (p === null ? next : p >= .85) out.push({ ...i, at: x.date }); else if (p === null) unsure.push({ ...i, at: x.date }); }
       if (l.length < 20) break;
     }
     return out;
