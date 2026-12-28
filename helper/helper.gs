@@ -63,7 +63,7 @@ function doPost(e) {
     }
     var b = JSON.parse(text); who = ''; if (b.do === 'login') return json(login(b)); if (b.do === 'join') return json(join(b)); if (b.do === 'shared') return json(shared(b));
     if (!allowed(b.k)) return json({ error: 'This helper link is no longer valid.' });
-    var f = { ping: function () { return { ok: true }; }, pull: function () { return locked(function () { return { rev: rev(), state: readLibrary(), beats: beats() }; }); }, push: push, clearInbox: function (b) { return locked(function () { inbox(inbox().filter(function (x) { return b.ts.indexOf(x.ts) < 0; })); return { ok: true }; }); },
+    var f = { ping: function () { return { ok: true }; }, pull: function () { return locked(function () { return { rev: rev(), state: readLibrary(), beats: beats(), missed: missed() }; }); }, missed: missed, push: push, clearInbox: function (b) { return locked(function () { inbox(inbox().filter(function (x) { return b.ts.indexOf(x.ts) < 0; })); return { ok: true }; }); },
       backup: function () { saveBackup(); return { ok: true }; }, note: function () { return JSON.parse(props().getProperty('note') || '{}'); }, pushSave: pushSave, pushDrop: pushDrop, pushTest: pushTest, malLogin: malLogin, malList: malList, malUpdate: malUpdate,
       account: account, setEmail: setEmail, logoutOthers: logoutOthers, listPeople: listPeople, invite: invite, removePerson: removePerson, share: share, unshare: unshare,
       widget: widget, forgetBeat: forgetBeat, dailies: dailies, daily: daily, together: together }[b.do];

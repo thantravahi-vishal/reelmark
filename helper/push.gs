@@ -79,13 +79,23 @@ function pushSave(b) {
 }
 function pushDrop(b) { return locked(function () { subs(subs().filter(function (x) { return x.endpoint !== b.endpoint; })); return { ok: true }; }); }
 function post(sub, note, plain) {
-  var o = { method: 'post', muteHttpExceptions: true, headers: { Authorization: vapid(sub.endpoint.match(/^https:\/\/[^\/]+/)[0]), TTL: '86400', Urgency: 'high' } };
+  var o = { method: 'post', muteHttpExceptions: true, headers: { Authorization: vapid(sub.endpoint.match(/^https:\/\/[^\/]+/)[0]), TTL: '604800', Urgency: 'high' } };
   if (!plain) { o.headers['Content-Encoding'] = 'aes128gcm'; o.contentType = 'application/octet-stream'; o.payload = sign8(sealed(sub, JSON.stringify(note))); }
   var r = UrlFetchApp.fetch(sub.endpoint, o); return { code: r.getResponseCode(), text: String(r.getContentText()).slice(0, 200) };
 }
-/* Sends one note to every phone that asked. If the sealed form is refused, it sends an empty one and the phone asks this script for the text. */
-function notify(note) {
-  var gone = [], ok = 0, why = ''; props().setProperty('note', JSON.stringify(Object.assign({ t: Date.now() }, note)));
+/* What was sent in the last week, so a phone that was offline can ask for what it missed. */
+function notes(v) { if (v) { while (utf8(JSON.stringify(v)).length > 8000) v.shift(); props().setProperty('notes', JSON.stringify(v)); } return JSON.parse(props().getProperty('notes') || '[]').filter(function (n) { return n.t > Date.now() - 7 * DAY; }); }
+function missed() { return { now: Date.now(), notes: notes() }; }
+/* Several notes at once go as one message, because Apple keeps only one waiting for a phone that is offline. What does not fit, the phone asks for. */
+function bundle(list) {
+  var one = Object.assign({}, list[0]), also = list.slice(1); if (also.length) one.also = also;
+  while (one.also && one.also.length && utf8(JSON.stringify(one)).length > 3000) { one.also = one.also.slice(0, -1); one.more = true; } return one;
+}
+/* Sends one note, or a few that belong together, to every phone that asked. If the sealed form is refused, it sends an empty one and the phone asks this script for the text. */
+function notify(what, test) {
+  var list = [].concat(what), gone = [], ok = 0, why = ''; if (!list.length) return { ok: 0, why: '' };
+  var keep = function () { var l = notes(), t = Math.max(Date.now(), l.length ? l[l.length - 1].t + 1 : 0); list = list.map(function (n, i) { return { id: n.id || '', title: String(n.title).slice(0, 150), body: String(n.body || '').slice(0, 300), t: t + i }; }); if (!test) notes(l.concat(list)); }; if (test) keep(); else locked(keep);
+  var note = bundle(list); props().setProperty('note', JSON.stringify(list[0]));
   subs().forEach(function (s) {
     var r; try { r = post(s, note); } catch (e) { r = { code: 0, text: String(e.message || e) }; }
     if (r.code !== 404 && r.code !== 410 && (r.code < 200 || r.code > 299)) { why = r.code + ' ' + r.text; try { r = post(s, note, true); } catch (e) { r = { code: 0, text: String(e.message || e) }; } }
@@ -95,7 +105,7 @@ function notify(note) {
   if (why) console.warn('Notification problem: ' + why);
   return { ok: ok, why: why };
 }
-function pushTest() { var r = notify({ id: '', title: 'Notifications are on', body: 'Reelmark will tell you here when something on your lists is out.' }); if (!r.ok) throw new Error('The test was not delivered. ' + (r.why || 'Turn notifications off and on again.')); return { ok: true, why: r.why }; }
+function pushTest() { var r = notify({ id: '', title: 'Notifications are on', body: 'Reelmark will tell you here when something on your lists is out.' }, true); if (!r.ok) throw new Error('The test was not delivered. ' + (r.why || 'Turn notifications off and on again.')); return { ok: true, why: r.why }; }
 
 /* ---------- the clock: runs every 5 minutes, and waits inside the run so a note goes out on the minute ---------- */
 var FIVE = 3e5;
@@ -131,7 +141,7 @@ function tellNew() {
   });
   if (mail.length) try { animeMail(mail); } catch (e) { console.warn('Email problem: ' + (e.message || e)); } // an email that fails must not stop the notifications
   if (list.length > 6) { var rest = list.slice(5); list = list.slice(0, 5).concat([{ id: '', title: rest.length + ' more titles are out', body: rest.map(function (n) { return n.title; }).join(', ').slice(0, 300) }]); }
-  list.forEach(function (n) { notify({ id: n.id, title: n.title, body: n.body }); });
+  notify(list);
 }
 /* One email for the anime episodes that came out together. */
 function animeMail(list, subject) {
@@ -181,7 +191,7 @@ function announce(found) {
   var mail = added.filter(function (a) { return a.mail; });
   if (mail.length) try { animeMail(mail, mail.length === 1 ? (mail[0].news ? 'New season announced: ' : 'Added to Plan to watch: ') + mail[0].title : mail.length + ' new anime seasons and sequels'); } catch (e) { console.warn('Email problem: ' + (e.message || e)); }
   if (added.length > 3) notify({ id: '', title: added.length + ' new seasons and sequels', body: added.map(function (a) { return a.title; }).join(', ').slice(0, 300) });
-  else added.forEach(function (a) { notify({ id: a.id, title: a.news ? 'New season announced' : 'Added to Plan to watch', body: a.body }); });
+  else notify(added.map(function (a) { return { id: a.id, title: a.news ? 'New season announced' : 'Added to Plan to watch', body: a.body }; }));
 }
 var lastAsk = {};
 function ask(q) {
