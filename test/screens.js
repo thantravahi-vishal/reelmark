@@ -1,6 +1,6 @@
 const { chromium, devices } = require('playwright'), http = require('http'), fs = require('fs'), path = require('path');
 const T = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png', webmanifest: 'application/json', txt: 'text/plain' };
-const serve = (d, port) => http.createServer((q, r) => { const f = path.join(d, q.url.split('?')[0] === '/' ? 'index.html' : q.url.split('?')[0]); try { r.setHeader('Content-Type', T[f.split('.').pop()]); r.end(fs.readFileSync(f)); } catch (e) { r.statusCode = 404; r.end(); } }).listen(port);
+const serve = (d, port) => http.createServer((q, r) => { const f = path.join(d, q.url.split('?')[0] === '/' ? 'index.html' : q.url.split('?')[0]); try { r.setHeader('Content-Type', T[f.split('.').pop()]); r.end(require('./files.js')(f)); } catch (e) { r.statusCode = 404; r.end(); } }).listen(port);
 (async () => {
   const s1 = serve('dist/preview', 8101), s2 = serve('dist/app', 8102), b = await chromium.launch(), out = '/tmp/shots'; fs.mkdirSync(out, { recursive: true });
   const c = await b.newContext({ reducedMotion: 'reduce', ...devices['iPhone 13'], defaultBrowserType: undefined, colorScheme: process.argv[2] || 'light' }), p = await c.newPage(), errs = [];

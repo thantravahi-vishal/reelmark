@@ -1,7 +1,7 @@
 /* Opens the first published version, saves a library in it, then swaps in the new one, as happens on a phone. Needs dist/ and the old site in $OLD. */
 const { chromium, devices } = require('playwright'), http = require('http'), fs = require('fs'), path = require('path');
 const T = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png', webmanifest: 'application/json', txt: 'text/plain' }; let dir = process.env.OLD;
-const srv = http.createServer((q, r) => { const f = path.join(dir, q.url.split('?')[0] === '/' ? 'index.html' : q.url.split('?')[0]); try { const b = fs.readFileSync(f); r.setHeader('Content-Type', T[f.split('.').pop()]); r.end(b); } catch (e) { r.statusCode = 404; r.end(); } }).listen(8111);
+const srv = http.createServer((q, r) => { const f = path.join(dir, q.url.split('?')[0] === '/' ? 'index.html' : q.url.split('?')[0]); try { const b = require('./files.js')(f); r.setHeader('Content-Type', T[f.split('.').pop()]); r.end(b); } catch (e) { r.statusCode = 404; r.end(); } }).listen(8111);
 (async () => {
   const b = await chromium.launch({ channel: 'chromium' }), c = await b.newContext({ reducedMotion: 'reduce', ...devices['iPhone 13'], defaultBrowserType: undefined, colorScheme: 'dark' }), p = await c.newPage(), errs = [], did = [], ok = (n, x) => console.log(x ? 'ok   ' : 'FAIL ', n); p.on('pageerror', e => errs.push(e.message));
   p.setDefaultTimeout(6000); await c.grantPermissions(['notifications'], { origin: 'http://localhost:8111' }); const J = o => ({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(o) }), at = d => new Date(Date.now() + d * 864e5).toISOString();
