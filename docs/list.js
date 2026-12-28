@@ -6,7 +6,7 @@ async function readList(code) {
   code = code.split('/')[0];
   if (/^RM1\.[\w-]+$/.test(code)) { const bin = Uint8Array.from(atob(code.slice(4).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)); return JSON.parse(await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text()); }
   if (!/^[0-9a-f]{20}$/.test(code)) throw new Error('This link is cut short. Ask for it again.');
-  const r = await fetch(HOME, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ do: 'shared', id: code }) }), j = await r.json(); if (j.error) throw new Error(j.error); return j;
+  const r = await fetch(SERVER, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ do: 'shared', id: code }) }), j = await r.json(); if (j.error) throw new Error(j.error); return j;
 }
 const more = id => { const n = String(id).slice(id[0] === 'x' ? 1 : 2); return !/^\d+$/.test(n) ? '' : /^tv/.test(id) ? 'https://www.tvmaze.com/shows/' + n : /^mv/.test(id) ? 'https://www.themoviedb.org/movie/' + n : /^x/.test(id) ? 'https://www.themoviedb.org/tv/' + n : ''; };
 function art(img, title) { const box = el('span', 'poster'), src = fullImg(img), blank = () => box.replaceChildren(el('b', 'blank', title)); if (!src) blank(); else { const i = new Image(); i.loading = 'lazy'; i.alt = ''; i.onerror = blank; i.src = src; box.append(i); } return box; }

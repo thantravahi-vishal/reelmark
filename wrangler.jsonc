@@ -1,0 +1,12 @@
+{
+  // Cloudflare reads this file to deploy the server (server/worker.js, written by build.sh). The app itself stays on GitHub Pages.
+  "name": "reelmark",
+  "main": "server/worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": { "bindings": [{ "name": "HOUSE", "class_name": "House" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["House"] }],
+  // Where the accounts lived before. Not a secret: it opens nothing without a password.
+  "vars": { "GOOGLE": "https://script.google.com/macros/s/AKfycbzXmyoLJVF5zstCdJE3tad_yR6LWRJEGPlELGMAIRJVQG1lr5qukfmWS8rJha3PBgCr/exec" }
+}
