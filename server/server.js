@@ -6,7 +6,7 @@
    It took over from a Google script. The first time someone opens the app or logs in, this server asks the Google script whether
    the login is right and copies that person's library. After that both are kept in step until the owner switches Google off.
    ============================================================ */
-const VERSION = 9, MAX_PEOPLE = 11, OWNER = 'owner', MIN = 6e4, HOUR = 36e5;
+const VERSION = 10, MAX_PEOPLE = 11, OWNER = 'owner', MIN = 6e4, HOUR = 36e5;
 const GONE = 'This helper link is no longer valid.'; // the app logs a device out when it reads "no longer valid"
 const LATER = 'Google did not answer just now, so nothing was changed. Try again in a few minutes.';
 const WAIT_MAX = 400, WAIT_WARN = 300;
@@ -399,8 +399,8 @@ export class House {
     await this.notify(id, l.length > 3 ? { id: '', title: l.length + ' new seasons and sequels', body: l.map(x => x.name).join(', ').slice(0, 300) } : l);
   }
   async ask(q, id) {
-    const gap = { TVmaze: 600, Jikan: 1100, TMDB: 100, Wikidata: 1000 }[q.svc], headers = { 'User-Agent': 'Reelmark' }; let url;
-    if (q.svc === 'TVmaze') url = 'https://api.tvmaze.com' + q.path; if (q.svc === 'Jikan') url = 'https://api.jikan.moe/v4' + q.path;
+    const gap = { TVmaze: 600, Tenrai: 1100, TMDB: 100, Wikidata: 1000 }[q.svc], headers = { 'User-Agent': 'Reelmark' }; let url;
+    if (q.svc === 'TVmaze') url = 'https://api.tvmaze.com' + q.path; if (q.svc === 'Tenrai') url = 'https://api.tenrai.org/v1' + q.path;
     if (q.svc === 'Wikidata') { url = 'https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q.q); headers.Accept = 'application/sparql-results+json'; }
     if (q.svc === 'TMDB') { const k = this.tmdb(id), p = { ...q.q }; if (k.length > 40) headers.Authorization = 'Bearer ' + k; else p.api_key = k; url = 'https://api.themoviedb.org/3' + q.path + '?' + new URLSearchParams(p); }
     for (let n = 0; n < 2; n++) {

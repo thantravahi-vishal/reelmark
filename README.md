@@ -11,5 +11,5 @@ A free, private tracker for TV, anime and movies. Plain HTML, CSS and JavaScript
 - `sh build.sh` writes `dist/app`, copies it to `docs/` (the live site), `dist/preview` and `dist/google-helper.txt`.
 - Tests: `node --test test/*.test.js` and `node test/screens.js`, `node test/login.js`, `node test/move.js`, `node test/tracker.js` (needs Playwright).
 
-Data: TVmaze (CC BY-SA), TMDB (free personal key, non-commercial), Jikan. AniList is not used because its terms bar competing trackers.
+Data: TVmaze (CC BY-SA), TMDB (free personal key, non-commercial), Tenrai. AniList is not used because its terms bar competing trackers.
 Simkl's API is not used because its rules require such apps to offer Simkl sync; Simkl backup files can be imported. `app/simkl-export.txt` is a separate, one-time Google script that saves your own Simkl library as such a file, using Simkl's API with read-only permission.

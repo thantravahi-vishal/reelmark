@@ -3,9 +3,9 @@ const assert = require('assert'), { test } = require('node:test'), crypto = requ
 const D = core.DAY, H1 = 36e5, iso = t => new Date(t).toISOString(), pass = s => crypto.createHash('sha256').update(s).digest('base64url');
 const show = (id, title, list, eps, o) => ({ id, kind: 'anime', title, year: 2020, genres: [], ids: {}, seen: {}, list, added: 1, updated: 5, fetched: Date.now(), eps: eps.map((t, i) => ({ s: 1, n: i + 1, name: 'E' + (i + 1), at: typeof t === 'number' ? iso(t) : t, rt: 24 })), ...o });
 const lib = (...l) => { const s = core.newState(); l.forEach(i => { s.items[i.id] = i; }); return s; };
-const jikan = u => /jikan/.test(u) ? { data: [] } : /tvmaze.*updates/.test(u) ? {} : null;
+const tenrai = u => /tenrai/.test(u) ? { data: [] } : /tvmaze.*updates/.test(u) ? {} : null;
 function both(world) { // both servers, with one clock
-  const g = google(), H = house((u, o) => { if (!/script\.google/.test(u)) return (world || jikan)(u, o, H); if (H.down) throw new Error('no'); g.G.t = H.t; return new Response(g.g.doPost({ parameter: {}, postData: { contents: o.body } }).t); });
+  const g = google(), H = house((u, o) => { if (!/script\.google/.test(u)) return (world || tenrai)(u, o, H); if (H.down) throw new Error('no'); g.G.t = H.t; return new Response(g.g.doPost({ parameter: {}, postData: { contents: o.body } }).t); });
   g.G.world = { reply: () => null }; H.g = g; H.gk = g.P.token; return H;
 }
 async function phone(n) {

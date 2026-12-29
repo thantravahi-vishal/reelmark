@@ -195,9 +195,9 @@ function announce(found) {
 }
 var lastAsk = {};
 function ask(q) {
-  var gap = { TVmaze: 600, Jikan: 1100, TMDB: 100, Wikidata: 1000 }[q.svc], url, o = { muteHttpExceptions: true, headers: {} };
+  var gap = { TVmaze: 600, Tenrai: 1100, TMDB: 100, Wikidata: 1000 }[q.svc], url, o = { muteHttpExceptions: true, headers: {} };
   if (q.svc === 'TVmaze') url = 'https://api.tvmaze.com' + q.path;
-  if (q.svc === 'Jikan') url = 'https://api.jikan.moe/v4' + q.path;
+  if (q.svc === 'Tenrai') url = 'https://api.tenrai.org/v1' + q.path;
   if (q.svc === 'Wikidata') { url = 'https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q.q); o.headers.Accept = 'application/sparql-results+json'; }
   if (q.svc === 'TMDB') { var k = tmdbKey(), p = Object.assign({}, q.q); if (k.length > 40) o.headers.Authorization = 'Bearer ' + k; else p.api_key = k; url = 'https://api.themoviedb.org/3' + q.path + '?' + Object.keys(p).map(function (x) { return x + '=' + encodeURIComponent(p[x]); }).join('&'); }
   for (var n = 0; n < 2; n++) {

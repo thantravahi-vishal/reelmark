@@ -1,5 +1,5 @@
 /* Where titles come from. TV and anime: TVmaze (no key). Movies, charts and recommendations: TMDB (free personal key).
-   Extra anime names: Jikan. All calls go straight from the phone to these services. */
+   Extra anime names: Tenrai. All calls go straight from the phone to these services. */
 // How well a name fits what was typed: the whole name, its start, the start of each word, or letters inside it.
 function nameScore(q, names) {
   const want = plainTitle(q), words = want.split(' '), tight = want.replace(/ /g, ''); if (!want) return 0;
@@ -28,7 +28,7 @@ function joinFound(q, kind, src) {
   const good = list.filter(x => x.fit > 0); return good.length > 2 ? good : [...good, ...list.filter(x => !x.fit).slice(0, 6)]; // loose matches only when there is little else, for misspellings
 }
 const RealApi = (() => {
-  const TM = 'https://api.tvmaze.com', TD = 'https://api.themoviedb.org/3', JK = 'https://api.jikan.moe/v4', GENRES = TMDB_GENRES, fromShow = showToItem, fromMovie = m => movieToItem(m, local.country);
+  const TM = 'https://api.tvmaze.com', TD = 'https://api.themoviedb.org/3', JK = 'https://api.tenrai.org/v1', GENRES = TMDB_GENRES, fromShow = showToItem, fromMovie = m => movieToItem(m, local.country);
   const TD2 = 'https://api.tmdb.org/3'; let tdHost = TD;
   const key = () => (typeof local !== 'undefined' && local.tmdb) || '';
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -59,8 +59,8 @@ const RealApi = (() => {
     }
   }
   const tm = p => getJSON('TVmaze', 18, 10000, TM + p);
-  // Jikan allows 60 calls a minute. The quiet check for new seasons keeps to its own slow lane, so what you are waiting for never queues behind it.
-  const jk = p => getJSON('Jikan', 3, 1500, JK + p, undefined, 1), jkQuiet = p => getJSON('Jikan, quiet', 1, 1700, JK + p);
+  // Tenrai (MyAnimeList's data; it took over from Jikan, which closed in October 2026) allows 120 calls a minute and 4 a second. The quiet check for new seasons keeps to its own slow lane, so what you are waiting for never queues behind it.
+  const jk = p => getJSON('Tenrai', 3, 1100, JK + p, undefined, 1), jkQuiet = p => getJSON('Tenrai, quiet', 1, 2200, JK + p);
   function td(p, q, quiet) { // the quiet lane is for fetching ahead, so it never holds up what is on the screen
     const k = key(); if (!k) throw Object.assign(new Error('Add your free TMDB key first.'), { needKey: true });
     const u = new URLSearchParams(q || {}), bearer = k.length > 40; // the long token goes in a header, the short key in the address
@@ -173,13 +173,23 @@ const RealApi = (() => {
       add(c.flatrate, 'Subscription'); add(c.free, 'Free'); add(c.ads, 'Free with ads'); add(c.rent, 'Rent'); add(c.buy, 'Buy'); return out;
     };
     const show = pick(all), part = pick(one), link = ((one && one.results && one.results[country]) || (all && all.results && all.results[country]) || {}).link || '';
-    return { known: true, season: part.length ? season : 0, list: part.length ? part : show, other: part.length ? show.filter(s => !part.some(p => p.name === s.name)).map(s => s.name) : [], link: /^https:\/\/www\.themoviedb\.org\//.test(link) ? link : 'https://www.themoviedb.org' + base + '/watch?locale=' + country };
+    const abroad = []; for (const k in (all && all.results) || {}) if (k !== country) (all.results[k].flatrate || []).forEach(p => { if (!abroad.some(x => x.name === p.provider_name)) abroad.push({ name: String(p.provider_name), country: k }); });
+    return { known: true, abroad, season: part.length ? season : 0, list: part.length ? part : show, other: part.length ? show.filter(s => !part.some(p => p.name === s.name)).map(s => s.name) : [], link: /^https:\/\/www\.themoviedb\.org\//.test(link) ? link : 'https://www.themoviedb.org' + base + '/watch?locale=' + country };
   }
-  // Services MyAnimeList names for an anime: the season asked for, else the nearest one before it.
+  /* Services MyAnimeList's data names for an anime: the season asked for, and the nearest one before it (marked `old`).
+     Most links pass through JustWatch, which puts the country they were found for in the address; '' means it does not say. */
   async function streams(it, season) {
-    const m = it.mal || {}, s = Object.keys(m).filter(k => m[k] && (!season || +k <= season)).sort((a, b) => b - a)[0]; let id = s ? m[s] : 0;
-    if (!id) { const p = pickAnime(((await jk('/anime?limit=5&q=' + encodeURIComponent(it.title))) || {}).data, it); id = p && p.mal; } if (!id) return [];
-    const r = await jk('/anime/' + id + '/streaming'); return ((r && r.data) || []).filter(x => x.name && /^https?:\/\//.test(x.url || '')).map(x => ({ name: String(x.name).slice(0, 40), url: x.url.replace(/^http:/, 'https:') }));
+    const m = it.mal || {}, before = Object.keys(m).filter(k => m[k] && (!season || +k <= season)).sort((a, b) => b - a), ids = before.slice(0, 2).map(k => [m[k], !!season && +k !== season]);
+    if (!ids.length || ids[0][1]) { // that season's own number is not known here yet
+      const l = ((await jk('/anime?limit=10&q=' + encodeURIComponent(it.title))) || {}).data || [], own = season > 1 && l.find(a => [a.title_english, a.title].some(t => { const z = seasonOf(t); return z.season === season && plainTitle(z.base) === plainTitle(it.title); })), p = ids.length ? null : pickAnime(l, it);
+      if (own) ids.unshift([own.mal_id, false]); if (p && !ids.some(x => x[0] === p.mal)) ids.push([p.mal, season > 1]);
+    }
+    const got = await Promise.allSettled(ids.slice(0, 2).map(async ([id, old]) => (((await jk('/anime/' + id + '/streaming')) || {}).data || []).map(x => {
+      let u; try { u = new URL(x.url); } catch (e) { return null; } if (!x.name || !/^https?:$/.test(u.protocol)) return null; let to = u, country = '';
+      if (u.hostname === 'click.justwatch.com') { country = (u.searchParams.get('uct_country') || '').toUpperCase(); try { to = new URL(u.searchParams.get('r')); } catch (e) { return null; } if (!/^https?:$/.test(to.protocol)) return null; }
+      return { name: String(x.name).slice(0, 40), url: to.href.replace(/^http:/, 'https:'), country: /^[A-Z]{2}$/.test(country) ? country : '', old };
+    }).filter(Boolean)));
+    const good = got.filter(g => g.status === 'fulfilled'); if (got.length && !good.length) throw got[0].reason; return [].concat(...good.map(g => g.value));
   }
   async function recs(seeds) {
     const all = await Promise.allSettled(seeds.map(async it => {
@@ -242,7 +252,7 @@ const RealApi = (() => {
     try {
       if (q.svc === 'TMDB') return await td(q.path, q.q);
       if (q.svc === 'Wikidata') return await getJSON('Wikidata', 1, 1000, 'https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q.q));
-      return await (q.svc === 'Jikan' ? jkQuiet : tm)(q.path);
+      return await (q.svc === 'Tenrai' ? jkQuiet : tm)(q.path);
     } catch (e) { return undefined; }
   }
   // Which season of which show each anime entry is. Read only while importing from Simkl; about 3.5 MB.

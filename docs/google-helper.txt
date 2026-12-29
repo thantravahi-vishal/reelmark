@@ -433,9 +433,9 @@ function announce(found) {
 }
 var lastAsk = {};
 function ask(q) {
-  var gap = { TVmaze: 600, Jikan: 1100, TMDB: 100, Wikidata: 1000 }[q.svc], url, o = { muteHttpExceptions: true, headers: {} };
+  var gap = { TVmaze: 600, Tenrai: 1100, TMDB: 100, Wikidata: 1000 }[q.svc], url, o = { muteHttpExceptions: true, headers: {} };
   if (q.svc === 'TVmaze') url = 'https://api.tvmaze.com' + q.path;
-  if (q.svc === 'Jikan') url = 'https://api.jikan.moe/v4' + q.path;
+  if (q.svc === 'Tenrai') url = 'https://api.tenrai.org/v1' + q.path;
   if (q.svc === 'Wikidata') { url = 'https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q.q); o.headers.Accept = 'application/sparql-results+json'; }
   if (q.svc === 'TMDB') { var k = tmdbKey(), p = Object.assign({}, q.q); if (k.length > 40) o.headers.Authorization = 'Bearer ' + k; else p.api_key = k; url = 'https://api.themoviedb.org/3' + q.path + '?' + Object.keys(p).map(function (x) { return x + '=' + encodeURIComponent(p[x]); }).join('&'); }
   for (var n = 0; n < 2; n++) {
@@ -1058,7 +1058,7 @@ function seasonOf(t) {
 // "Name Final Season" is one more season of "Name", though MyAnimeList gives it no number.
 const FINAL = /[\s:,-]+(?:the\s+)?(?:final|last)\s+season\b.*$/i, animeBase = t => plainTitle(seasonOf(t).base.replace(FINAL, '')), animeNames = a => [a.title_english, a.title, ...(a.title_synonyms || [])].filter(Boolean);
 /* The newest entries on MyAnimeList, to hear of a new season within hours instead of when that title's turn comes. */
-const NEWEST = page => ({ svc: 'Jikan', path: '/anime?order_by=mal_id&sort=desc&limit=25&page=' + page });
+const NEWEST = page => ({ svc: 'Tenrai', path: '/anime?order_by=mal_id&sort=desc&limit=25&page=' + page });
 // Which of your anime these entries may belong to. Only a hint: the links between seasons are read before anything is added.
 function newsFor(state, list) {
   const out = [], told = (state.sequels || {}).added || {}, mine = Object.values(state.items).filter(i => i.kind === 'anime' && FOLLOWED.includes(i.list)).map(it => ({ it, own: [...new Set([it.title, ...Object.values(it.titles || {})].map(plainTitle).filter(Boolean))] }));
@@ -1154,19 +1154,19 @@ function* animeSequels(it, state, opt, known, offer, more, res) {
   const tell = (a, s) => { if (announced(a)) res.coming.push(comingSeason(it, a, s)); };
   let mal = Object.assign({}, it.mal), name = null, last = Math.max(0, ...Object.keys(mal).filter(k => mal[k]).map(Number)), id = mal[last];
   if (!id) {
-    const f = yield { svc: 'Jikan', path: '/anime?limit=5&q=' + encodeURIComponent(it.title) }; if (f === undefined) return { ok: false };
+    const f = yield { svc: 'Tenrai', path: '/anime?limit=5&q=' + encodeURIComponent(it.title) }; if (f === undefined) return { ok: false };
     const p = pickAnime(f && f.data, it); if (!p) return { ok: true };
     id = p.mal; mal = { 1: id }; last = 1; name = { titles: p.titles, mal };
   }
   // A season noted earlier may still be only announced.
-  if (last > 1 && !(it.eps || []).some(e => e.s === last)) { const d = yield { svc: 'Jikan', path: '/anime/' + id }; if (d === undefined) return { ok: false, name }; if (d && d.data) tell(d.data, last); }
+  if (last > 1 && !(it.eps || []).some(e => e.s === last)) { const d = yield { svc: 'Tenrai', path: '/anime/' + id }; if (d === undefined) return { ok: false, name }; if (d && d.data) tell(d.data, last); }
   const seen = new Set();
   for (let hop = 0; hop < 5 && id && !seen.has(id); hop++) {
     seen.add(id); if (!more()) return { ok: false, name };
-    const r = yield { svc: 'Jikan', path: '/anime/' + id + '/relations' }; if (r === undefined) return { ok: false, name };
+    const r = yield { svc: 'Tenrai', path: '/anime/' + id + '/relations' }; if (r === undefined) return { ok: false, name };
     const next = [].concat(...((r && r.data) || []).filter(x => x.relation === 'Sequel').map(x => x.entry)).find(e => e.type === 'anime'); if (!next) break;
     id = next.mal_id;
-    const d = yield { svc: 'Jikan', path: '/anime/' + id }; if (d === undefined) return { ok: false, name }; const a = d && d.data; if (!a) break;
+    const d = yield { svc: 'Tenrai', path: '/anime/' + id }; if (d === undefined) return { ok: false, name }; const a = d && d.data; if (!a) break;
     const names = animeNames(a), last1 = names.some(n => FINAL.test(n)) && announced(a) && !names.some(n => /part/i.test(n)), z = names.map(seasonOf).find(x => x.season > 1) || (last1 ? { season: last + 1 } : null), bases = names.map(animeBase);
     if (a.type === 'Movie') {
       if (!opt.tmdb) continue;
