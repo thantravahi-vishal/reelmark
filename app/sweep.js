@@ -185,6 +185,16 @@ function applyFresh(old, f, now) {
   }
   return old;
 }
+/* A season that was already listed when the title came in (an import, say) is never "new", so look at what is coming as well.
+   Finished, or caught up between two seasons: it goes to Plan to watch. Each season once, so one you move back stays where you put it. */
+function planSeasons(state, now) {
+  const out = [], had = (state.sequels = state.sequels || { checked: {}, added: {} }).added;
+  for (const it of Object.values(state.items)) {
+    if (isMovie(it) || !FOLLOWED.includes(it.list) || activeRewatch(it)) continue; const e = upcomingEp(it, now), aired = airedEps(it, now); if (!e || !(e.s > 1) || !aired.length || aired.some(x => x.s === e.s)) continue;
+    const k = 'n:' + it.id + ':' + e.s; if (had[k] || (it.list === 'watching' && !isCaughtUp(it, now))) continue; had[k] = now; if (it.list === 'plan') continue;
+    it.list = 'plan'; it.updated = (it.updated || 0) + 1; out.push({ it, name: 'Season ' + e.s, when: localDay(epTime(e)) });
+  } return out;
+}
 function applySweep(state, res, now) {
   const added = []; state.sequels = state.sequels || { checked: {}, added: {} };
   const moved = (i, name, when) => res.moved.push({ it: i, name, when: when || '' });
@@ -197,6 +207,7 @@ function applySweep(state, res, now) {
     if (!had[k]) { had[k] = now; if (resting(i, now)) { had['d' + k] = now; i.list = 'plan'; i.updated = (i.updated || 0) + 1; moved(i, c.name, c.when); } else { had[w] = now; (res.news = res.news || []).push({ it: i, name: c.name, when: c.when || '' }); } } // still watching: told now, moved once you have caught up
   });
   for (const w of Object.keys(state.sequels.added).filter(k => /^ws:/.test(k))) { const k = 'd' + w.slice(1), i = state.items[w.split(':')[1]]; if (state.sequels.added[k] || !i || !i.coming || !FOLLOWED.includes(i.list) || !resting(i, now)) continue; state.sequels.added[k] = now; i.list = 'plan'; i.updated = (i.updated || 0) + 1; moved(i, i.coming.name, i.coming.when); }
+  res.moved.push(...planSeasons(state, now));
   for (const id in res.names) { const i = state.items[id], n = res.names[id]; if (!i) continue; if (!i.titles && n.titles) i.titles = n.titles; i.mal = Object.assign({}, n.mal, i.mal); i.updated = (i.updated || 0) + 1; }
   Object.assign(state.sequels.checked, res.checked);
   res.add.forEach(x => {
@@ -227,4 +238,4 @@ function newlyOut(state, from, to) {
 }
 const nextOut = (state, from) => { const x = schedule(state, from - DAY, Date.now() + 60 * DAY, FOLLOWED).map(outAt).filter(t => t > from); return x.reduce((a, t) => Math.min(a, t), Infinity); };
 
-if (typeof module !== 'undefined') module.exports = { newsFor, NEWEST, sweep, applySweep, applyFresh, newlyOut, nextOut, showToItem, movieToItem, movieDate, seasonOf, pickAnime, plainText, TV_PATH, MOVIE_ASK, TMDB_GENRES };
+if (typeof module !== 'undefined') module.exports = { planSeasons, newsFor, NEWEST, sweep, applySweep, applyFresh, newlyOut, nextOut, showToItem, movieToItem, movieDate, seasonOf, pickAnime, plainText, TV_PATH, MOVIE_ASK, TMDB_GENRES };

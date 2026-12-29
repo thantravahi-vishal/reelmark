@@ -430,11 +430,33 @@ function reportedEp(it, q) {
   const exact = l.find(e => e.s === q.s && e.n === q.e); if (exact) return exact;
   const main = l.filter(e => e.s > 0); const far = main[q.e - 1]; return far && q.e > main.filter(e => e.s === q.s).length && (q.s === 1 || far.s === q.s) ? far : null;
 }
+// Earlier episodes that are out and not marked, in every season. Not those you unmarked yourself or skip as filler.
+function gapKeys(it, seen, key, now, pre) {
+  const all = it.eps || [], skip = new Set(it.skipFill && it.fill ? it.fill.k : []), off = it.off || {};
+  return all.slice(0, Math.max(0, all.findIndex(e => epKey(e) === key))).map(e => [epKey(e), epTime(e)]).filter(([k, t]) => t <= now && !(k in seen) && !skip.has(k) && !(off[(pre || '') + k] > 0)).map(x => x[0]);
+}
+/* One report from a service. It marks the earlier episodes too, without a date, because nobody knows when those were watched. */
+function markReported(it, key, ts, now) {
+  const r = activeRewatch(it), seen = currentSeen(it);
+  if (key in seen) { if (!seen[key] && ts) { seen[key] = ts; touch(it, now); } return it; } // now the day is known
+  const before = gapKeys(it, seen, key, now, offKey(r, '')); if (before.length) mark(it, before, 0, now); return mark(it, [key], ts, now);
+}
+/* Fills what is missing before the furthest watched episode, in the whole library. The list and the order of your titles stay, except that a finished show becomes Completed. */
+function fillGaps(state, now) {
+  const out = []; for (const it of Object.values(state.items)) {
+    const all = it.eps || [], seen = it.seen || {}; if (isMovie(it) || !it.list || !all.length) continue; let last = -1; all.forEach((e, i) => { if (epKey(e) in seen) last = i; }); if (last < 1) continue;
+    const keys = gapKeys(it, seen, epKey(all[last]), now); if (!keys.length) continue; const was = it.list; keys.forEach(k => { seen[k] = 0; });
+    if (was === 'watching' && it.ended && !activeRewatch(it) && isCaughtUp(it, now)) { it.list = 'done'; it.updated = (it.updated || 0) + 1; } out.push([it.id, keys, was]);
+  } return out;
+}
+function undoGaps(state, done, now) {
+  for (const [id, keys, was] of done) { const it = state.items[id]; if (!it) continue; keys.forEach(k => { if (it.seen[k] === 0) { delete it.seen[k]; (it.off = it.off || {})[k] = now; } }); if (it.list === 'done' && was === 'watching') it.list = was; it.updated = (it.updated || 0) + 1; }
+}
 function applyScrobble(state, q, ts) {
   const it = findItem(state, q); if (!it) return null;
   if (isMovie(it)) return 'm' in currentSeen(it) ? it : mark(it, ['m'], ts, Date.now());
   const e = q.e == null ? nextEp(it, ts) : reportedEp(it, q);
-  return !e ? null : epKey(e) in currentSeen(it) ? it : mark(it, [epKey(e)], ts, Date.now());
+  return !e ? null : markReported(it, epKey(e), ts, Date.now());
 }
 
-if (typeof module !== 'undefined') module.exports = { lastWatched, makeSimklCSV, sharedProfile, PROFILE, STATUS, epName, putBack, joinMarks, allMarks, dueEps, airedEps, activeRewatch, currentSeen, minutesOf, bareTitle, reportedEp, sharedList, shortImg, fullImg, CATALOGUE, epLabel, schedule, progress, newState, nextEp, upcomingEp, progress, mark, unmark, startRewatch, events, stats, mergeStates, schedule, makeICS, makeListCSV, makeHistoryCSV, makeRSS, shareProfile, compareWith, rankRecs, malPlan, malApply, readScrobble, findItem, applyScrobble, matchesRules, listItems, sortItems, animeSeasons, plainTitle, epKey, epTime, isMovie, titleOf, localDay, touch, seedsOf, isCaughtUp, streaks, DAY };
+if (typeof module !== 'undefined') module.exports = { fillGaps, undoGaps, markReported, lastWatched, makeSimklCSV, sharedProfile, PROFILE, STATUS, epName, putBack, joinMarks, allMarks, dueEps, airedEps, activeRewatch, currentSeen, minutesOf, bareTitle, reportedEp, sharedList, shortImg, fullImg, CATALOGUE, epLabel, schedule, progress, newState, nextEp, upcomingEp, progress, mark, unmark, startRewatch, events, stats, mergeStates, schedule, makeICS, makeListCSV, makeHistoryCSV, makeRSS, shareProfile, compareWith, rankRecs, malPlan, malApply, readScrobble, findItem, applyScrobble, matchesRules, listItems, sortItems, animeSeasons, plainTitle, epKey, epTime, isMovie, titleOf, localDay, touch, seedsOf, isCaughtUp, streaks, DAY };

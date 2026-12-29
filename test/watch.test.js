@@ -228,3 +228,9 @@ test('an episode listed only after it came out is still told', async () => {
   const x = google(), ph = await phone(); x.G.world = world(); const s = lib([tv(1, 'A', [NOW - 9 * D]), 'watching']); x.post('push', { rev: 0, state: s, cfg: {} }); x.post('pushSave', { sub: ph.sub }); x.g.tick(); x.G.t += 5 * 36e5; x.P.toldUntil = String(x.G.t); x.sent.length = 0;
   const p = x.post('pull'); p.state.items.tv1.eps.push({ s: 1, n: 2, name: 'Late', at: iso(NOW + 36e5), rt: 24 }); p.state.items.tv1.fetched = NOW * 2; p.state.items.tv1.updated = NOW * 2; x.post('push', p); x.g.tick(); assert.equal(x.sent.length, 1); assert.match((await ph.open(x.sent[0].o.payload)).body, /S01 E02/); x.G.t += 3e5; x.g.tick(); assert.equal(x.sent.length, 1);
 });
+test('a finished show whose next season was listed from the start goes to Plan to watch, once', () => {
+  const e = (s, n, at) => ({ s, n, name: '', at: iso(at) }), mk = (id, list, seen, eps) => ({ id, kind: 'anime', title: id, list, ids: {}, seen, updated: 1, eps: eps || [e(1, 1, NOW - 400 * D), e(1, 2, NOW - 90 * D), e(2, 1, NOW + 20 * D)] }), all = { '1x1': 1, '1x2': 1 };
+  const s = core.newState(); [mk('tv1', 'done', all), mk('tv2', 'watching', all), mk('tv3', 'watching', { '1x1': 1 }), mk('tv4', 'dropped', all), mk('tv5', 'done', all, [e(1, 1, NOW - 9 * D), e(1, 2, NOW + 9 * D)]), mk('tv6', 'done', all, [e(1, 1, NOW - 99 * D), e(2, 1, NOW - 9 * D), e(2, 2, NOW + 9 * D)])].forEach(i => { s.items[i.id] = i; });
+  const l = sw.planSeasons(s, NOW); assert.deepEqual(l.map(m => [m.it.id, m.name]), [['tv1', 'Season 2'], ['tv2', 'Season 2']]); assert.equal(s.items.tv1.list, 'plan'); assert.equal(s.items.tv3.list, 'watching');
+  s.items.tv1.list = 'done'; assert.equal(sw.planSeasons(s, NOW).length, 0); assert.equal(s.items.tv1.list, 'done');
+});

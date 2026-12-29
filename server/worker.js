@@ -449,11 +449,33 @@ function reportedEp(it, q) {
   const exact = l.find(e => e.s === q.s && e.n === q.e); if (exact) return exact;
   const main = l.filter(e => e.s > 0); const far = main[q.e - 1]; return far && q.e > main.filter(e => e.s === q.s).length && (q.s === 1 || far.s === q.s) ? far : null;
 }
+// Earlier episodes that are out and not marked, in every season. Not those you unmarked yourself or skip as filler.
+function gapKeys(it, seen, key, now, pre) {
+  const all = it.eps || [], skip = new Set(it.skipFill && it.fill ? it.fill.k : []), off = it.off || {};
+  return all.slice(0, Math.max(0, all.findIndex(e => epKey(e) === key))).map(e => [epKey(e), epTime(e)]).filter(([k, t]) => t <= now && !(k in seen) && !skip.has(k) && !(off[(pre || '') + k] > 0)).map(x => x[0]);
+}
+/* One report from a service. It marks the earlier episodes too, without a date, because nobody knows when those were watched. */
+function markReported(it, key, ts, now) {
+  const r = activeRewatch(it), seen = currentSeen(it);
+  if (key in seen) { if (!seen[key] && ts) { seen[key] = ts; touch(it, now); } return it; } // now the day is known
+  const before = gapKeys(it, seen, key, now, offKey(r, '')); if (before.length) mark(it, before, 0, now); return mark(it, [key], ts, now);
+}
+/* Fills what is missing before the furthest watched episode, in the whole library. The list and the order of your titles stay, except that a finished show becomes Completed. */
+function fillGaps(state, now) {
+  const out = []; for (const it of Object.values(state.items)) {
+    const all = it.eps || [], seen = it.seen || {}; if (isMovie(it) || !it.list || !all.length) continue; let last = -1; all.forEach((e, i) => { if (epKey(e) in seen) last = i; }); if (last < 1) continue;
+    const keys = gapKeys(it, seen, epKey(all[last]), now); if (!keys.length) continue; const was = it.list; keys.forEach(k => { seen[k] = 0; });
+    if (was === 'watching' && it.ended && !activeRewatch(it) && isCaughtUp(it, now)) { it.list = 'done'; it.updated = (it.updated || 0) + 1; } out.push([it.id, keys, was]);
+  } return out;
+}
+function undoGaps(state, done, now) {
+  for (const [id, keys, was] of done) { const it = state.items[id]; if (!it) continue; keys.forEach(k => { if (it.seen[k] === 0) { delete it.seen[k]; (it.off = it.off || {})[k] = now; } }); if (it.list === 'done' && was === 'watching') it.list = was; it.updated = (it.updated || 0) + 1; }
+}
 function applyScrobble(state, q, ts) {
   const it = findItem(state, q); if (!it) return null;
   if (isMovie(it)) return 'm' in currentSeen(it) ? it : mark(it, ['m'], ts, Date.now());
   const e = q.e == null ? nextEp(it, ts) : reportedEp(it, q);
-  return !e ? null : epKey(e) in currentSeen(it) ? it : mark(it, [epKey(e)], ts, Date.now());
+  return !e ? null : markReported(it, epKey(e), ts, Date.now());
 }
 
 /* The background check: refreshes dates and finds sequels. The app and the Google helper both run it.
@@ -643,6 +665,16 @@ function applyFresh(old, f, now) {
   }
   return old;
 }
+/* A season that was already listed when the title came in (an import, say) is never "new", so look at what is coming as well.
+   Finished, or caught up between two seasons: it goes to Plan to watch. Each season once, so one you move back stays where you put it. */
+function planSeasons(state, now) {
+  const out = [], had = (state.sequels = state.sequels || { checked: {}, added: {} }).added;
+  for (const it of Object.values(state.items)) {
+    if (isMovie(it) || !FOLLOWED.includes(it.list) || activeRewatch(it)) continue; const e = upcomingEp(it, now), aired = airedEps(it, now); if (!e || !(e.s > 1) || !aired.length || aired.some(x => x.s === e.s)) continue;
+    const k = 'n:' + it.id + ':' + e.s; if (had[k] || (it.list === 'watching' && !isCaughtUp(it, now))) continue; had[k] = now; if (it.list === 'plan') continue;
+    it.list = 'plan'; it.updated = (it.updated || 0) + 1; out.push({ it, name: 'Season ' + e.s, when: localDay(epTime(e)) });
+  } return out;
+}
 function applySweep(state, res, now) {
   const added = []; state.sequels = state.sequels || { checked: {}, added: {} };
   const moved = (i, name, when) => res.moved.push({ it: i, name, when: when || '' });
@@ -655,6 +687,7 @@ function applySweep(state, res, now) {
     if (!had[k]) { had[k] = now; if (resting(i, now)) { had['d' + k] = now; i.list = 'plan'; i.updated = (i.updated || 0) + 1; moved(i, c.name, c.when); } else { had[w] = now; (res.news = res.news || []).push({ it: i, name: c.name, when: c.when || '' }); } } // still watching: told now, moved once you have caught up
   });
   for (const w of Object.keys(state.sequels.added).filter(k => /^ws:/.test(k))) { const k = 'd' + w.slice(1), i = state.items[w.split(':')[1]]; if (state.sequels.added[k] || !i || !i.coming || !FOLLOWED.includes(i.list) || !resting(i, now)) continue; state.sequels.added[k] = now; i.list = 'plan'; i.updated = (i.updated || 0) + 1; moved(i, i.coming.name, i.coming.when); }
+  res.moved.push(...planSeasons(state, now));
   for (const id in res.names) { const i = state.items[id], n = res.names[id]; if (!i) continue; if (!i.titles && n.titles) i.titles = n.titles; i.mal = Object.assign({}, n.mal, i.mal); i.updated = (i.updated || 0) + 1; }
   Object.assign(state.sequels.checked, res.checked);
   res.add.forEach(x => {
@@ -820,7 +853,7 @@ return { DAY, KINDS, xml, NEWEST, answer, applyScrobble, applySweep, currentSeen
    It took over from a Google script. The first time someone opens the app or logs in, this server asks the Google script whether
    the login is right and copies that person's library. After that both are kept in step until the owner switches Google off.
    ============================================================ */
-const VERSION = 7, MAX_PEOPLE = 11, OWNER = 'owner', MIN = 6e4, HOUR = 36e5;
+const VERSION = 8, MAX_PEOPLE = 11, OWNER = 'owner', MIN = 6e4, HOUR = 36e5;
 const GONE = 'This helper link is no longer valid.'; // the app logs a device out when it reads "no longer valid"
 const LATER = 'Google did not answer just now, so nothing was changed. Try again in a few minutes.';
 const WAIT_MAX = 400, WAIT_WARN = 300;

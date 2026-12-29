@@ -151,5 +151,5 @@ VIEWS.login = [viewLogin, 'Reelmark'];
   if (!local.country) local.country = (navigator.language.split('-')[1] || 'US').toUpperCase();
   try { const s = await store('readonly', s => s.get('state')); if (s) S = Object.assign(newState(), s, { settings: Object.assign(newState().settings, s.settings) }); else if (DEMO) S = window.DemoApi.seed(); } catch (e) { if (DEMO) S = window.DemoApi.seed(); }
   takeLink(); render();
-  if (!DEMO) { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { }); if (local.helper) { await moveServer(); if (await syncNow(true)) await leaveGoogle(); keepPush(); } runSweep(); }
+  if (!DEMO) { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { }); if (local.helper) { await moveServer(); if (await syncNow(true)) { await leaveGoogle(); fillOnce(); planNow(); } keepPush(); } else if (!gated()) { fillOnce(); planNow(); } runSweep(); }
 })();

@@ -48,3 +48,16 @@ test('filler numbers follow MyAnimeList entries over seasons', () => {
 });
 test('names of unwatched episodes stay hidden until the shield is off', () => { const i = show('tv1', 'A', [2], { seen: { '1x1': 1 } }), s = lib(i); assert.equal(core.epName(s, i, i.eps[0]), 'Name 1-1'); assert.equal(core.epName(s, i, i.eps[1]), ''); s.settings.spoiler = false; assert.equal(core.epName(s, i, i.eps[1]), 'Name 1-2'); });
 test('what each service is worth', () => { const s = lib(show('tv1', 'A', [2], { list: 'plan' }), show('tv2', 'B', [2], { list: 'plan' }), show('tv3', 'C', [2], { seen: { '1x1': NOW - D } })), w = sm.worth(s, { tv1: ['X'], tv2: ['X', 'Y'], tv3: ['Y'] }, NOW); assert.deepEqual(w.map(x => [x.name, x.plan, x.only, x.watching, x.minutes]), [['Y', 1, 0, 1, 24], ['X', 2, 1, 0, 0]]); });
+test('gaps before the furthest watched episode are filled once, and can be undone', () => {
+  const ep = (s, n, at) => ({ s, n, name: '', at: new Date(at).toISOString() }), t = Date.now(), d = 864e5, eps = [ep(1, 1, t - 90 * d), ep(1, 2, t - 80 * d), ep(1, 3, t - 70 * d), ep(2, 1, t - 20 * d), ep(2, 2, t - 10 * d), ep(2, 3, t + 10 * d)];
+  const mk = (id, seen, o) => ({ id, kind: 'anime', title: id, list: 'watching', updated: 5, eps, seen, ...o }), s = core.newState();
+  [mk('tv1', { '2x1': 7 }), mk('tv2', { '1x1': 1 }), mk('tv3', { '1x3': 9 }, { off: { '1x2': 4 } }), mk('tv4', { '2x2': 9 }, { ended: true }), mk('tv5', { '2x1': 9 }, { list: 'plan', skipFill: true, fill: { k: ['1x2'] } }), mk('tv6', { '2x1': 9 }, { list: '' })].forEach(i => { s.items[i.id] = i; });
+  const l = core.fillGaps(s, t); assert.deepEqual(l.map(x => [x[0], x[1].join()]), [['tv1', '1x1,1x2,1x3'], ['tv3', '1x1'], ['tv4', '1x1,1x2,1x3,2x1'], ['tv5', '1x1,1x3']]);
+  assert.equal(s.items.tv1.seen['1x1'], 0); assert.equal(s.items.tv1.seen['2x1'], 7); assert.equal(s.items.tv1.updated, 5); assert.equal(s.items.tv4.list, 'done'); assert.equal(s.items.tv5.list, 'plan'); assert.deepEqual(core.fillGaps(s, t), []);
+  const other = core.newState(); other.items.tv1 = mk('tv1', { '2x1': 7 }); assert.equal(Object.keys(core.mergeStates(other, s).items.tv1.seen).length, 4); assert.equal(Object.keys(core.mergeStates(s, other).items.tv1.seen).length, 4);
+  const old = structuredClone(s); core.undoGaps(s, l, t); assert.deepEqual(s.items.tv1.seen, { '2x1': 7 }); assert.equal(s.items.tv4.list, 'watching'); assert.deepEqual(core.mergeStates(old, s).items.tv1.seen, { '2x1': 7 }); assert.deepEqual(core.fillGaps(s, t), []);
+});
+test('a tracked episode marks the earlier ones, and a later report still brings their day', () => {
+  const t = Date.now(), d = 864e5, s = core.newState(); s.items.tv1 = { id: 'tv1', kind: 'anime', title: 'Night', list: 'plan', ids: {}, seen: {}, eps: [1, 2, 3].map(n => ({ s: 1, n, name: '', at: new Date(t - 90 * d + n * d).toISOString() })) };
+  const say = (e, ts) => core.applyScrobble(s, { title: 'Night', s: 1, e, type: 'episode' }, ts); say(3, 300); assert.deepEqual(s.items.tv1.seen, { '1x1': 0, '1x2': 0, '1x3': 300 }); say(2, 200); assert.equal(s.items.tv1.seen['1x2'], 200); say(2, 900); assert.equal(s.items.tv1.seen['1x2'], 200);
+});
