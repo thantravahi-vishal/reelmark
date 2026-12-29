@@ -25,7 +25,7 @@ const WALL = [0, 120, 61, 23, 15, 71, 5, 39, 29, 11]; // drawn posters picked to
 function viewLogin() {
   if (connected()) return h`<div class="panel"><h3>You are logged in${local.me && local.me.name ? ' as ' + local.me.name : ''}</h3><p>${gate.mode === 'join' ? 'This invite is for someone else. Send it to them, or log out here first to use it on this device.' : 'Your library is already on this device.'}</p><a class="btn" href="#home">Open my library</a></div>`;
   const joining = gate.mode === 'join';
-  return h`<div class="entry"><div class="wall" aria-hidden="true"><div>${WALL.map(i => drawn({ id: 'w' + i, title: '' }))}</div></div><div class="login"><h1>${joining ? 'Create your account' : 'Log in to Reelmark'}</h1><p>${joining ? 'You were invited. Your library, notifications and history are your own.' : 'Your library follows you to every device you log in on.'}</p>
+  return h`<div class="entry"><div class="wall" aria-hidden="true"><div>${WALL.map(i => drawn({ id: 'w' + i, title: '' }))}</div></div><div class="login"><button class="brand" data-do="replay" aria-label="Reelmark, play the opening again"><div class="name">Reel<span>mark</span></div><div class="kana" aria-hidden="true">リールマーク</div></button><h1>${joining ? 'Create your account' : 'Log in'}</h1><p>${joining ? 'You were invited. Your library, notifications and history are your own.' : 'Your library follows you to every device you log in on.'}</p>
   <form data-form="${joining ? 'join' : 'login'}">${nameField(joining ? '' : local.me && local.me.name)}${passField(joining ? 'Password, 8 characters or more' : 'Password', joining ? 'new-password' : 'current-password')}
   <p class="error" id="a-err" role="alert"></p><button class="btn gold">${joining ? 'Create account' : 'Log in'}</button></form>
   <div class="alt">${joining ? h`<button data-do="mode" data-v="login">I already have an account</button>` : ''}<button data-do="solo">Use without an account</button></div></div></div>`;
@@ -122,6 +122,7 @@ async function logout() {
 async function forget() { clearTimeout(syncT); Object.keys(localStorage).filter(k => /^reelmark-(picks-|reel$|rates$|where$)/.test(k)).forEach(k => localStorage.removeItem(k)); S = newState(); local = { country: local.country }; saveLocal(); await linkWorker(); await flush(); location.hash = '#home'; location.reload(); }
 
 Object.assign(DO, {
+  replay() { playIntro(true); },
   mode(d) { gate.mode = d.v; render(); }, solo() { local.solo = true; saveLocal(); location.hash = '#home'; render(); }, choice(d) { if (chosen) chosen(!!d.v); },
   logout() { ask('Log out?', 'Your library stays in your account and is removed from this device.', 'Log out', async () => { $('#dlg').close(); toast('Saving your latest changes…'); try { await logout(); } catch (e) { toast(e.message); } }); },
   logoutothers() { ask('Log out your other devices?', 'They will need your password again. Calendar, RSS and auto-tracking links you copied before stop working, so copy them again.', 'Log them out', async () => { $('#dlg').close(); try { local.token = (await helper('logoutOthers')).token; saveLocal(); linkWorker(); toast('Your other devices are logged out'); } catch (e) { toast(e.message); } }); },
