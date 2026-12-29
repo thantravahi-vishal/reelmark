@@ -6,7 +6,7 @@
    It took over from a Google script. The first time someone opens the app or logs in, this server asks the Google script whether
    the login is right and copies that person's library. After that both are kept in step until the owner switches Google off.
    ============================================================ */
-const VERSION = 8, MAX_PEOPLE = 11, OWNER = 'owner', MIN = 6e4, HOUR = 36e5;
+const VERSION = 9, MAX_PEOPLE = 11, OWNER = 'owner', MIN = 6e4, HOUR = 36e5;
 const GONE = 'This helper link is no longer valid.'; // the app logs a device out when it reads "no longer valid"
 const LATER = 'Google did not answer just now, so nothing was changed. Try again in a few minutes.';
 const WAIT_MAX = 400, WAIT_WARN = 300;
@@ -267,8 +267,8 @@ export class House {
     if (had + list.length > WAIT_MAX) { if (changed) this.save(id, s); throw new Error('Too much is waiting to be added. Open Reelmark once, then run this again. Nothing is lost.'); }
     const out = list.map(b => {
       const q = lib.readScrobble(b); if (!q) return 'none';
-      const at = +b.at > now - 400 * DAY && +b.at < now ? +b.at : now, it = lib.findItem(s, q), old = it && JSON.stringify([it.seen, it.rewatches]);
-      if (it && lib.applyScrobble(s, q, at)) { if (JSON.stringify([it.seen, it.rewatches]) === old) return 'known'; changed = true; return 'marked'; }
+      const at = +b.at > now - 400 * DAY && +b.at < now ? +b.at : now, it = lib.findItem(s, q), old = it && JSON.stringify([it.seen, it.rewatches]), via = it && JSON.stringify(it.via);
+      if (it && lib.applyScrobble(s, q, at)) { if (JSON.stringify([it.seen, it.rewatches]) === old) { if (JSON.stringify(it.via) !== via) changed = true; return 'known'; } changed = true; return 'marked'; }
       if (it && (at < now - 14 * DAY || lib.isMovie(it)) && b.service) return 'none'; // too long ago to be an episode that is not listed yet
       q.ts = at; while (wait.some(x => x.ts === q.ts)) q.ts++; wait.push(q); return 'waiting';
     });

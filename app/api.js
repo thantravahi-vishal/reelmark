@@ -175,6 +175,12 @@ const RealApi = (() => {
     const show = pick(all), part = pick(one), link = ((one && one.results && one.results[country]) || (all && all.results && all.results[country]) || {}).link || '';
     return { known: true, season: part.length ? season : 0, list: part.length ? part : show, other: part.length ? show.filter(s => !part.some(p => p.name === s.name)).map(s => s.name) : [], link: /^https:\/\/www\.themoviedb\.org\//.test(link) ? link : 'https://www.themoviedb.org' + base + '/watch?locale=' + country };
   }
+  // Services MyAnimeList names for an anime: the season asked for, else the nearest one before it.
+  async function streams(it, season) {
+    const m = it.mal || {}, s = Object.keys(m).filter(k => m[k] && (!season || +k <= season)).sort((a, b) => b - a)[0]; let id = s ? m[s] : 0;
+    if (!id) { const p = pickAnime(((await jk('/anime?limit=5&q=' + encodeURIComponent(it.title))) || {}).data, it); id = p && p.mal; } if (!id) return [];
+    const r = await jk('/anime/' + id + '/streaming'); return ((r && r.data) || []).filter(x => x.name && /^https?:\/\//.test(x.url || '')).map(x => ({ name: String(x.name).slice(0, 40), url: x.url.replace(/^http:/, 'https:') }));
+  }
   async function recs(seeds) {
     const all = await Promise.allSettled(seeds.map(async it => {
       const id = await tmdbId(it); if (!id) return [];
@@ -242,7 +248,7 @@ const RealApi = (() => {
   // Which season of which show each anime entry is. Read only while importing from Simkl; about 3.5 MB.
   const animeMap = async () => { const r = await fetch('https://raw.githubusercontent.com/Anime-Lists/anime-lists/master/anime-list-master.xml'); if (!r.ok) throw new Error('The anime season list did not answer.'); return r.text(); };
   const checkKey = async () => { await td('/configuration'); return true; };
-  return { get, search, find, fromUrl, animeTitles, recs, browse, today, theatres, ott, trending, season, seasonAlt, ask, watch, more, score, episodes, story, animeMap, checkKey, hasMovies: () => !!key(), genres: [...new Set(Object.values(GENRES))].sort() };
+  return { get, search, find, fromUrl, animeTitles, recs, browse, today, theatres, ott, trending, season, seasonAlt, ask, watch, streams, more, score, episodes, story, animeMap, checkKey, hasMovies: () => !!key(), genres: [...new Set(Object.values(GENRES))].sort() };
 })();
 
 if (typeof module !== 'undefined') module.exports = { RealApi, joinFound, nameScore };

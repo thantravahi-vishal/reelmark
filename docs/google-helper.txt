@@ -616,6 +616,7 @@ function joinMarks(win, lose) {
   (win.rewatches || []).forEach(r => { rws[r.start] = r; });
   (lose.rewatches || []).forEach(r => { const w = rws[r.start]; rws[r.start] = w ? { start: r.start, end: w.end || r.end, seen: join(w.seen, r.seen, r) } : r; });
   const again = Object.values(rws).filter(r => !(off['rw' + r.start] > 0)).sort((a, b) => a.start - b.start), out = Object.assign({}, win, { seen });
+  if (win.via || lose.via) { out.via = Object.assign({}, lose.via); for (const k in win.via) out.via[k] = Math.max(win.via[k], out.via[k] || 0); }
   if (again.length || win.rewatches) out.rewatches = again; if (Object.keys(off).length) out.off = off;
   if (Object.keys(seen).some(k => !(k in (win.seen || {}))) && !activeRewatch(out) && out.list !== 'dropped') { // the other copy had watched more
     if (isMovie(out) || (out.ended && isCaughtUp(out, out.updated || Date.now()))) out.list = 'done'; else if (!out.list || out.list === 'plan' || out.list === 'hold') out.list = 'watching';
@@ -960,7 +961,7 @@ function readScrobble(b) {
   }
   if (!b.title) return null; // plain form: {title, season, episode, year, imdb, tvdb}
   const s = num(b.season), e = num(b.episode);
-  return { type: e != null ? 'episode' : b.type === 'episode' || b.type === 'show' ? 'episode' : 'movie', title: String(b.title), year: num(b.year), s: e != null && s == null ? 1 : s, e, ...(b.name ? { name: String(b.name).slice(0, 80) } : {}), ids: { imdb: b.imdb, tvdb: num(b.tvdb), tmdb: num(b.tmdb) } };
+  return { type: e != null ? 'episode' : b.type === 'episode' || b.type === 'show' ? 'episode' : 'movie', title: String(b.title), year: num(b.year), s: e != null && s == null ? 1 : s, e, ...(b.name ? { name: String(b.name).slice(0, 80) } : {}), ...(b.service ? { svc: String(b.service).slice(0, 30) } : {}), ids: { imdb: b.imdb, tvdb: num(b.tvdb), tmdb: num(b.tmdb) } };
 }
 // The anime seasons to choose from: the current one first, then the next, then the four before.
 function animeSeasons(t) {
@@ -1005,7 +1006,11 @@ function undoGaps(state, done, now) {
   for (const [id, keys, was] of done) { const it = state.items[id]; if (!it) continue; keys.forEach(k => { if (it.seen[k] === 0) { delete it.seen[k]; (it.off = it.off || {})[k] = now; } }); if (it.list === 'done' && was === 'watching') it.list = was; it.updated = (it.updated || 0) + 1; }
 }
 function applyScrobble(state, q, ts) {
-  const it = findItem(state, q); if (!it) return null;
+  const it = findItem(state, q), done = it && applyReport(it, q, ts); if (done) sawOn(it, q, ts); return done || null;
+}
+// Which service you watched it on, and when last: proof that it streams there.
+function sawOn(it, q, ts) { if (q.svc && ts && !((it.via || {})[q.svc] >= ts)) it.via = Object.assign({}, it.via, { [q.svc]: ts }); }
+function applyReport(it, q, ts) {
   if (isMovie(it)) return 'm' in currentSeen(it) ? it : mark(it, ['m'], ts, Date.now());
   const e = q.e == null ? nextEp(it, ts) : reportedEp(it, q);
   return !e ? null : markReported(it, epKey(e), ts, Date.now());

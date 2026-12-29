@@ -61,3 +61,8 @@ test('a tracked episode marks the earlier ones, and a later report still brings 
   const t = Date.now(), d = 864e5, s = core.newState(); s.items.tv1 = { id: 'tv1', kind: 'anime', title: 'Night', list: 'plan', ids: {}, seen: {}, eps: [1, 2, 3].map(n => ({ s: 1, n, name: '', at: new Date(t - 90 * d + n * d).toISOString() })) };
   const say = (e, ts) => core.applyScrobble(s, { title: 'Night', s: 1, e, type: 'episode' }, ts); say(3, 300); assert.deepEqual(s.items.tv1.seen, { '1x1': 0, '1x2': 0, '1x3': 300 }); say(2, 200); assert.equal(s.items.tv1.seen['1x2'], 200); say(2, 900); assert.equal(s.items.tv1.seen['1x2'], 200);
 });
+test('the service you watched on is remembered, on every device', () => {
+  const s = core.newState(), other = core.newState(), mk = () => ({ id: 'tv1', kind: 'anime', title: 'Night', list: 'watching', ids: {}, seen: {}, updated: 1, eps: [{ s: 1, n: 1, name: '', at: '2026-01-01' }] }); s.items.tv1 = mk(); other.items.tv1 = { ...mk(), updated: 99 };
+  const q = core.readScrobble({ service: 'Crunchyroll', title: 'Night', season: 1, episode: 1 }); core.applyScrobble(s, q, 500); core.applyScrobble(s, q, 400); assert.deepEqual(s.items.tv1.via, { Crunchyroll: 500 }); assert.equal(core.applyScrobble(s, { ...q, title: 'None' }, 5), null);
+  assert.deepEqual(core.mergeStates(s, other).items.tv1.via, { Crunchyroll: 500 }); assert.deepEqual(core.mergeStates(other, s).items.tv1.via, { Crunchyroll: 500 });
+});

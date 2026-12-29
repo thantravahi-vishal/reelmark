@@ -5,12 +5,12 @@ const joinWords = l => l.length > 1 ? l.slice(0, -1).join(', ') + ' and ' + l[l.
 const save2 = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } }, load2 = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
 
 /* ---------- tonight ---------- */
-const TIMES = [[25, '25 min'], [45, '45 min'], [90, '1½ hours'], [150, '2½ hours']], INCLUDED = /^(Subscription|Free)/;
+const TIMES = [[25, '25 min'], [45, '45 min'], [90, '1½ hours'], [150, '2½ hours']], INCLUDED = /^(Subscription|Free|You watched|Original)/;
 function whereLine(it) { // where it streams, without holding up the rest
-  if (!Api.hasMovies()) return ''; const c = watchIn(), s = watchSeason(it), k = it.id + c + s, w = places[k];
-  if (!w) { places[k] = { wait: true }; Api.watch(it, c, s).then(r => { places[k] = r; }).catch(() => { delete places[k]; return 'no'; }).then(r => { const e = $('#wl'); if (e && e.dataset.id === it.id) e.innerHTML = r === 'no' ? '' : put(whereLine(it)); }); }
-  if (!w || w.wait) return 'Checking where it streams…'; const l = (w.list || []).filter(p => p.how.some(x => INCLUDED.test(x))), go = p => { const m = SEARCH_AT.find(x => x[0].test(p.name)); return m ? m[1] + encodeURIComponent(it.title) : w.link; };
-  return l.length ? h`On ${l.slice(0, 3).map((p, i) => h`${i ? ', ' : ''}<a href="${go(p)}" target="_blank" rel="noopener">${p.name}</a>`)}` : 'Not on a subscription in ' + (COUNTRIES.find(x => x[0] === c) || [c, c])[1] + ' right now';
+  if (!Api.hasMovies() && it.kind !== 'anime') return ''; const c = watchIn(), s = watchSeason(it), k = it.id + c + s, w = places[k];
+  if (!w) { places[k] = { wait: true }; whereIs(it, c, s).then(r => { places[k] = r; }).catch(() => { delete places[k]; return 'no'; }).then(r => { const e = $('#wl'); if (e && e.dataset.id === it.id) e.innerHTML = r === 'no' ? '' : put(whereLine(it)); }); }
+  if (!w || w.wait) return 'Checking where it streams…'; const l = (w.list || []).filter(p => p.how.some(x => INCLUDED.test(x))), may = w.maybe || [], go = p => { const m = SEARCH_AT.find(x => x[0].test(p.name)); return m ? m[1] + encodeURIComponent(it.title) : w.link; };
+  return l.length ? h`On ${l.slice(0, 3).map((p, i) => h`${i ? ', ' : ''}<a href="${go(p)}" target="_blank" rel="noopener">${p.name}</a>`)}` : may.length ? h`Maybe on ${may.slice(0, 3).map((p, i) => h`${i ? ', ' : ''}<a href="${p.url}" target="_blank" rel="noopener">${p.name}</a>`)}` : 'Not on a subscription in ' + (COUNTRIES.find(x => x[0] === c) || [c, c])[1] + ' right now';
 }
 function viewTonight() {
   const min = +ui.tmin || 45, mood = ui.tmood || 'any', key = min + mood, l = tonight(S, min, mood, now()); if (!ui.tn || ui.tn.key !== key) ui.tn = { key, n: 0 };
@@ -29,7 +29,7 @@ async function checkServices() {
   try {
     const w = whereMap(), old = now() - 7 * DAY, todo = serviceTitles().filter(i => !(w.t[i.id] && w.t[i.id][1] > old)); let bad = 0;
     for (let n = 0; n < todo.length && route === 'services'; n += 6) {
-      await Promise.all(todo.slice(n, n + 6).map(async i => { try { const r = await Api.watch(i, w.c, 0); w.t[i.id] = [(r.list || []).filter(p => p.how.some(x => INCLUDED.test(x))).map(p => p.name), now()]; } catch (e) { bad++; } }));
+      await Promise.all(todo.slice(n, n + 6).map(async i => { try { const r = await whereIs(i, w.c, 0, true); w.t[i.id] = [(r.list || []).filter(p => p.how.some(x => INCLUDED.test(x))).map(p => p.name), now()]; } catch (e) { bad++; } }));
       save2(WHERE, w); if (route === 'services') $('#worth').innerHTML = put(worthList(n + 6 < todo.length ? 'Checking your titles, ' + Math.min(n + 6, todo.length) + ' of ' + todo.length + '…' : bad ? plural(bad, 'title') + ' could not be checked. Open this page again to retry.' : ''));
     }
   } finally { checking = false; }

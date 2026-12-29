@@ -83,6 +83,7 @@ function joinMarks(win, lose) {
   (win.rewatches || []).forEach(r => { rws[r.start] = r; });
   (lose.rewatches || []).forEach(r => { const w = rws[r.start]; rws[r.start] = w ? { start: r.start, end: w.end || r.end, seen: join(w.seen, r.seen, r) } : r; });
   const again = Object.values(rws).filter(r => !(off['rw' + r.start] > 0)).sort((a, b) => a.start - b.start), out = Object.assign({}, win, { seen });
+  if (win.via || lose.via) { out.via = Object.assign({}, lose.via); for (const k in win.via) out.via[k] = Math.max(win.via[k], out.via[k] || 0); }
   if (again.length || win.rewatches) out.rewatches = again; if (Object.keys(off).length) out.off = off;
   if (Object.keys(seen).some(k => !(k in (win.seen || {}))) && !activeRewatch(out) && out.list !== 'dropped') { // the other copy had watched more
     if (isMovie(out) || (out.ended && isCaughtUp(out, out.updated || Date.now()))) out.list = 'done'; else if (!out.list || out.list === 'plan' || out.list === 'hold') out.list = 'watching';
@@ -427,7 +428,7 @@ function readScrobble(b) {
   }
   if (!b.title) return null; // plain form: {title, season, episode, year, imdb, tvdb}
   const s = num(b.season), e = num(b.episode);
-  return { type: e != null ? 'episode' : b.type === 'episode' || b.type === 'show' ? 'episode' : 'movie', title: String(b.title), year: num(b.year), s: e != null && s == null ? 1 : s, e, ...(b.name ? { name: String(b.name).slice(0, 80) } : {}), ids: { imdb: b.imdb, tvdb: num(b.tvdb), tmdb: num(b.tmdb) } };
+  return { type: e != null ? 'episode' : b.type === 'episode' || b.type === 'show' ? 'episode' : 'movie', title: String(b.title), year: num(b.year), s: e != null && s == null ? 1 : s, e, ...(b.name ? { name: String(b.name).slice(0, 80) } : {}), ...(b.service ? { svc: String(b.service).slice(0, 30) } : {}), ids: { imdb: b.imdb, tvdb: num(b.tvdb), tmdb: num(b.tmdb) } };
 }
 // The anime seasons to choose from: the current one first, then the next, then the four before.
 function animeSeasons(t) {
@@ -472,7 +473,11 @@ function undoGaps(state, done, now) {
   for (const [id, keys, was] of done) { const it = state.items[id]; if (!it) continue; keys.forEach(k => { if (it.seen[k] === 0) { delete it.seen[k]; (it.off = it.off || {})[k] = now; } }); if (it.list === 'done' && was === 'watching') it.list = was; it.updated = (it.updated || 0) + 1; }
 }
 function applyScrobble(state, q, ts) {
-  const it = findItem(state, q); if (!it) return null;
+  const it = findItem(state, q), done = it && applyReport(it, q, ts); if (done) sawOn(it, q, ts); return done || null;
+}
+// Which service you watched it on, and when last: proof that it streams there.
+function sawOn(it, q, ts) { if (q.svc && ts && !((it.via || {})[q.svc] >= ts)) it.via = Object.assign({}, it.via, { [q.svc]: ts }); }
+function applyReport(it, q, ts) {
   if (isMovie(it)) return 'm' in currentSeen(it) ? it : mark(it, ['m'], ts, Date.now());
   const e = q.e == null ? nextEp(it, ts) : reportedEp(it, q);
   return !e ? null : markReported(it, epKey(e), ts, Date.now());
@@ -853,7 +858,7 @@ return { DAY, KINDS, xml, NEWEST, answer, applyScrobble, applySweep, currentSeen
    It took over from a Google script. The first time someone opens the app or logs in, this server asks the Google script whether
    the login is right and copies that person's library. After that both are kept in step until the owner switches Google off.
    ============================================================ */
-const VERSION = 8, MAX_PEOPLE = 11, OWNER = 'owner', MIN = 6e4, HOUR = 36e5;
+const VERSION = 9, MAX_PEOPLE = 11, OWNER = 'owner', MIN = 6e4, HOUR = 36e5;
 const GONE = 'This helper link is no longer valid.'; // the app logs a device out when it reads "no longer valid"
 const LATER = 'Google did not answer just now, so nothing was changed. Try again in a few minutes.';
 const WAIT_MAX = 400, WAIT_WARN = 300;
@@ -1114,8 +1119,8 @@ export class House {
     if (had + list.length > WAIT_MAX) { if (changed) this.save(id, s); throw new Error('Too much is waiting to be added. Open Reelmark once, then run this again. Nothing is lost.'); }
     const out = list.map(b => {
       const q = lib.readScrobble(b); if (!q) return 'none';
-      const at = +b.at > now - 400 * DAY && +b.at < now ? +b.at : now, it = lib.findItem(s, q), old = it && JSON.stringify([it.seen, it.rewatches]);
-      if (it && lib.applyScrobble(s, q, at)) { if (JSON.stringify([it.seen, it.rewatches]) === old) return 'known'; changed = true; return 'marked'; }
+      const at = +b.at > now - 400 * DAY && +b.at < now ? +b.at : now, it = lib.findItem(s, q), old = it && JSON.stringify([it.seen, it.rewatches]), via = it && JSON.stringify(it.via);
+      if (it && lib.applyScrobble(s, q, at)) { if (JSON.stringify([it.seen, it.rewatches]) === old) { if (JSON.stringify(it.via) !== via) changed = true; return 'known'; } changed = true; return 'marked'; }
       if (it && (at < now - 14 * DAY || lib.isMovie(it)) && b.service) return 'none'; // too long ago to be an episode that is not listed yet
       q.ts = at; while (wait.some(x => x.ts === q.ts)) q.ts++; wait.push(q); return 'waiting';
     });
