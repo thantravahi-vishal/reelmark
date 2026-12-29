@@ -49,6 +49,15 @@ async function readFrom(web, page, since, mine) {
   try { await web.loadURL(page); } catch (e) { return { error: String(e.message || e) }; }
   return JSON.parse(await web.evaluateJavaScript('(() => {' + PAGE + '\n' + 'const unsure = []; ' + name + '.history(' + since + ', ' + JSON.stringify(mine) + ', unsure).then(l => completion(JSON.stringify({ list: l, unsure })), e => completion(JSON.stringify({ error: String(e.message || e) }))); })(); 0', true));
 }
+// Once a week: what Crunchyroll offers in your country, so Reelmark can say where a title streams without guessing. It never gets in the way of your history.
+async function stock() {
+  const AT = 'reelmark shelf', due = Keychain.contains(AT) ? +Keychain.get(AT) : 0; if (Date.now() < due) return; Keychain.set(AT, String(Date.now() + 864e5)); // after trouble, again tomorrow
+  try {
+    const web = new WebView(); await web.loadURL('https://www.crunchyroll.com/robots.txt');
+    const r = JSON.parse(await web.evaluateJavaScript('(() => {' + PAGE + '\n' + 'Crunchyroll.catalogue().then(x => completion(JSON.stringify(x)), e => completion(JSON.stringify({ error: String(e.message || e) }))); })(); 0', true)); if (r.error) throw new Error(r.error);
+    const j = JSON.parse(await post({ shelf: r })); if (!j.ok) throw new Error(j.error || 'not saved'); Keychain.set(AT, String(Date.now() + 7 * 864e5)); console.log('Crunchyroll catalogue for ' + r.country + ': ' + j.n + ' names.');
+  } catch (e) { console.log('Crunchyroll catalogue: ' + (e.message || e)); }
+}
 const post = body => { const r = new Request(ACCOUNT.url + '?f=scrobble&k=' + encodeURIComponent(ACCOUNT.k)); r.method = 'POST'; r.headers = { 'Content-Type': 'text/plain' }; r.body = JSON.stringify(body); return r.loadString(); };
 async function send(items) {
   let j; try { j = JSON.parse(await post({ items })); } catch (e) { throw new Error('Your library could not be reached. It will try again next time.'); }
@@ -108,6 +117,7 @@ else {
   if (!names.length) names = ['Crunchyroll'].concat(Keychain.contains(MINE) ? ['Netflix'] : [], Keychain.contains(PRIME) ? ['Prime'] : []); // never a question, because an automation has nobody to answer it
   for (name of names) try { await run(); beats.push({ name, ok: true }); } catch (e) { const t = String(e.message || e); bad = true; beats.push({ name, ok: false, why: t }); said.push(t); await tell('Reelmark could not update', t); } // trouble with one does not stop the other
   try { await post({ beat: beats }); } catch (e) { } // so Reelmark can tell you when a service has gone quiet
+  if (beats.some(b => b.name === 'Crunchyroll' && b.ok)) await stock();
   if (said.length) remember(said.join('. '), bad);
   if (inApp && (shown || old || !asked.includes('"reelmark"'))) await ask(bad ? 'Reelmark could not update' : 'Reelmark is updated', [...new Set([...said, ...extra])].join('\n\n'), 'OK'); // someone is looking, and a notification is easy to miss
 }

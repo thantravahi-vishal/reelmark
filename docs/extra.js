@@ -5,12 +5,12 @@ const joinWords = l => l.length > 1 ? l.slice(0, -1).join(', ') + ' and ' + l[l.
 const save2 = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } }, load2 = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
 
 /* ---------- tonight ---------- */
-const TIMES = [[25, '25 min'], [45, '45 min'], [90, '1½ hours'], [150, '2½ hours']], INCLUDED = /^(Subscription|Free|You watched|Original|Listed)/;
+const TIMES = [[25, '25 min'], [45, '45 min'], [90, '1½ hours'], [150, '2½ hours']], INCLUDED = /^(Subscription|Free|You watched|Listed|In its)/;
 function whereLine(it) { // where it streams, without holding up the rest
   if (!Api.hasMovies() && it.kind !== 'anime') return ''; const c = watchIn(), s = watchSeason(it), k = it.id + c + s, w = places[k];
   if (!w) { places[k] = { wait: true }; whereIs(it, c, s).then(r => { places[k] = r; }).catch(() => { delete places[k]; return 'no'; }).then(r => { const e = $('#wl'); if (e && e.dataset.id === it.id) e.innerHTML = r === 'no' ? '' : put(whereLine(it)); }); }
-  if (!w || w.wait) return 'Checking where it streams…'; const l = (w.list || []).filter(p => p.how.some(x => INCLUDED.test(x))), may = w.maybe || [], go = p => openAt(p, it, w);
-  return l.length ? h`On ${l.slice(0, 3).map((p, i) => h`${i ? ', ' : ''}<a href="${go(p)}" target="_blank" rel="noopener">${p.name}</a>`)}` : may.length ? h`Maybe on ${may.slice(0, 3).map((p, i) => h`${i ? ', ' : ''}<a href="${go(p)}" target="_blank" rel="noopener">${p.name}</a>`)}` : 'Not on a subscription in ' + (COUNTRIES.find(x => x[0] === c) || [c, c])[1] + ' right now';
+  if (!w || w.wait) return 'Checking where it streams…'; const l = (w.list || []).filter(p => p.how.some(x => INCLUDED.test(x))), go = p => openAt(p, it, w);
+  return l.length ? h`On ${l.slice(0, 3).map((p, i) => h`${i ? ', ' : ''}<a href="${go(p)}" target="_blank" rel="noopener">${p.name}</a>`)}` : 'No subscription is confirmed for ' + (COUNTRIES.find(x => x[0] === c) || [c, c])[1];
 }
 function viewTonight() {
   const min = +ui.tmin || 45, mood = ui.tmood || 'any', key = min + mood, l = tonight(S, min, mood, now()); if (!ui.tn || ui.tn.key !== key) ui.tn = { key, n: 0 };

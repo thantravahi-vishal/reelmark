@@ -62,7 +62,7 @@ const Crunchyroll = {
     const id = (/"accountAuthClientId"\s*:\s*"([^"]+)"/.exec(await (await fetch('https://www.crunchyroll.com/', { credentials: 'include' })).text()) || [])[1]; if (!id) throw new Error('Crunchyroll changed its page');
     const ask = more => getJson('https://www.crunchyroll.com/auth/v1/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: 'Basic ' + btoa(id + ':') }, body: 'grant_type=etp_rt_cookie' + more });
     const r = await ask('').catch(() => ask('&device_id=' + crypto.randomUUID() + '&device_type=' + encodeURIComponent('Reelmark')));
-    return this.t = { a: r.access_token, id: r.account_id, until: Date.now() + (r.expires_in - 60) * 1000 };
+    return this.t = { a: r.access_token, id: r.account_id, country: r.country || '', until: Date.now() + (r.expires_in - 60) * 1000 };
   },
   async ask(path) { const t = await this.token(); return getJson('https://www.crunchyroll.com/content/v2/' + path.replace('{me}', t.id), { headers: { Authorization: 'Bearer ' + t.a } }); },
   read(p) { const m = p && p.episode_metadata; if (m) { const e = num(m.episode_number) || num(m.sequence_number); return e && m.series_title ? { type: 'episode', title: m.series_title, season: num(m.season_number) || 1, seasonName: m.season_title || '', episode: e, name: p.title || '' } : null; } return p && p.type === 'movie' ? { type: 'movie', title: p.title } : null; },
@@ -75,6 +75,12 @@ const Crunchyroll = {
       if (l.length < 50) break;
     }
     return out;
+  },
+  // Every series Crunchyroll offers where you are. It has no list of countries, but it only shows what you can play.
+  async catalogue() {
+    const part = n => this.ask('discover/browse?type=series&sort_by=alphabetical&n=100&start=' + n + '&locale=en-US'), first = await part(0), total = +first.total || 0, got = [...(first.data || [])], from = []; for (let n = 100; n < Math.min(total, 6000); n += 100) from.push(n);
+    while (from.length) (await Promise.all(from.splice(0, 4).map(part))).forEach(r => got.push(...(r.data || [])));
+    if (got.length < total * .95) throw new Error('only ' + got.length + ' of ' + total); return { country: this.t.country, titles: [...new Set(got.flatMap(x => [x.title, String(x.slug_title || '').replace(/-/g, ' ')]).filter(Boolean))] };
   },
 };
 

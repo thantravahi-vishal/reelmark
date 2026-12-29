@@ -6,7 +6,7 @@
    It took over from a Google script. The first time someone opens the app or logs in, this server asks the Google script whether
    the login is right and copies that person's library. After that both are kept in step until the owner switches Google off.
    ============================================================ */
-const VERSION = 10, MAX_PEOPLE = 11, OWNER = 'owner', MIN = 6e4, HOUR = 36e5;
+const VERSION = 11, MAX_PEOPLE = 11, OWNER = 'owner', MIN = 6e4, HOUR = 36e5;
 const GONE = 'This helper link is no longer valid.'; // the app logs a device out when it reads "no longer valid"
 const LATER = 'Google did not answer just now, so nothing was changed. Try again in a few minutes.';
 const WAIT_MAX = 400, WAIT_WARN = 300;
@@ -212,6 +212,7 @@ export class House {
         const k = this.my(id).get('google'); if (k) { const r = await this.askGoogle({ do: 'unshare', k, list: b.list }); if (r.error) throw new Error(r.error); } this.pages.clear(); return { ok: true };
       },
       widget: (id, b) => this.widget(id, b),
+      shelf: (id, b) => /^[A-Z]{2}$/.test(b.c || '') ? this.get('shelf ' + b.c, { at: 0, titles: [] }) : { at: 0, titles: [] },
       forgetBeat: (id, b) => { const m = this.my(id), l = m.get('beats', {}); delete l[b.name]; m.set('beats', l); return { beats: l }; },
       dailies: id => ({ days: Object.entries(this.my(id).get('copies', {})).map(([slot, x]) => ({ slot, day: x.day, n: x.n })).sort((a, b) => (a.day < b.day ? 1 : -1)) }),
       daily: (id, b) => { const s = this.doc(id + ':copy' + String(b.slot)); if (!s) throw new Error('That copy is no longer there.'); return { state: s }; },
@@ -256,7 +257,7 @@ export class House {
 
   /* ---------- viewings that players and the iPhone script report ---------- */
   async scrobble(id, b) {
-    if (b.beat) return this.beat(id, b.beat); if (b.items) return { items: await this.report(id, b.items.slice(0, 40)) };
+    if (b.shelf) return this.stock(b.shelf); if (b.beat) return this.beat(id, b.beat); if (b.items) return { items: await this.report(id, b.items.slice(0, 40)) };
     const q = lib.readScrobble(b); if (!q) return { ignored: true }; return (await this.report(id, [b]))[0] === 'waiting' ? { ok: true, waiting: q.title } : { ok: true, marked: q.title };
   }
   /* Marks what was waiting for an episode that is listed now. */
@@ -275,6 +276,11 @@ export class House {
     if (changed) this.save(id, s); if (wait.length !== had) this.my(id).set('inbox', wait);
     if (had < WAIT_WARN && wait.length >= WAIT_WARN) await this.notify(id, { id: '', title: wait.length + ' viewings are waiting', body: 'Open Reelmark so it can add them.' });
     return out;
+  }
+  // Crunchyroll's catalogue as the iPhone script saw it from its own country: the names only, the same for everybody here.
+  stock(x) {
+    const titles = [...new Set((Array.isArray(x.titles) ? x.titles : []).slice(0, 8000).map(t => lib.plainTitle(String(t).slice(0, 200))).filter(Boolean))]; if (!/^[A-Z]{2}$/.test(x.country || '') || titles.length < 50) return { error: 'That catalogue was not complete.' };
+    this.set('shelf ' + x.country, { at: Date.now(), titles }); return { ok: true, n: titles.length };
   }
   // The iPhone script says how each service went, every time.
   beat(id, l) {

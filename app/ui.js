@@ -343,21 +343,27 @@ const watchIn = () => S.settings.watchIn || 'IN', places = {};
 const SEARCH_AT = [[/^netflix/i, 'https://www.netflix.com/search?q='], [/^(amazon )?prime video|^amazon prime video/i, 'https://www.primevideo.com/search?phrase='], [/^crunchyroll$/i, 'https://www.crunchyroll.com/search?q='], [/^youtube/i, 'https://www.youtube.com/results?search_query=']];
 // The season you picked on the page, otherwise the one you are on.
 function watchSeason(it) { if (isMovie(it)) return 0; if (ui.season && ui.season.id === it.id && eps(it).some(e => e.s === ui.season.s)) return ui.season.s; const n = nextEp(it, now()) || upcomingEp(it, now()), l = eps(it); return n ? n.s : l.length ? l[l.length - 1].s : 0; }
-/* The streaming list (JustWatch, through TMDB) misses many anime. So: what it says, then where you watched the title yourself in the last year,
-   then the service that made it, then what MyAnimeList's data names for your country. What is only known for elsewhere stays apart as "may". */
+/* Only services confirmed for your country (vikas's rule: check it, don't guess). The streaming list (JustWatch, through TMDB) misses many anime, so also:
+   where you watched the title yourself in the last year, what MyAnimeList's data lists for your country, and Crunchyroll's own catalogue there,
+   which the iPhone script reads once a week. A service known only from another country is left out. */
 const svcKey = n => /channel/i.test(n) ? n.toLowerCase() : (/netflix|crunchyroll|prime|hotstar|disney|sony ?liv/i.exec(n) || [n])[0].toLowerCase().replace('disney', 'hotstar').replace(' ', '');
-const HERE = /crunchyroll|netflix|prime|amazon|hotstar|disney|muse|ani-?one|youtube|anime times/i, WORLD = /^(crunchyroll|netflix|(amazon )?prime video)$/i, SHOP = /store|google play|rakuten|fandango|microsoft/i, MAKERS = /^(netflix|crunchyroll|prime video)$/i;
+const SHOP = /store|google play|rakuten|fandango|microsoft/i, SHELF = 'reelmark-shelf'; let shelfAsk = null;
 const countryName = c => { try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(c); } catch (e) { return c; } };
+async function shelf(c) { // the titles in Crunchyroll's catalogue for country c, or null while that is not known
+  let k = null; try { k = JSON.parse(localStorage.getItem(SHELF)); } catch (e) { }
+  if (local.helper && CLOUD && onCloud() && !(k && k.c === c && k.at > now() - (k.titles.length ? DAY : 36e5))) {
+    shelfAsk = shelfAsk || helper('shelf', { c }).then(r => { const v = { c, at: now(), titles: Array.isArray(r.titles) ? r.titles : [] }; try { localStorage.setItem(SHELF, JSON.stringify(v)); } catch (e) { } return v; }).catch(() => null).finally(() => { shelfAsk = null; });
+    k = await shelfAsk || k;
+  }
+  return k && k.c === c && k.titles.length ? new Set(k.titles) : null;
+}
 async function whereIs(it, c, s, light) {
-  let lost = null; const [r, m] = await Promise.all([Api.hasMovies() ? Api.watch(it, c, s).catch(e => ({ known: false, failed: e })) : { known: false, list: [], other: [] }, light || it.kind !== 'anime' || !Api.streams ? [] : Api.streams(it, s).catch(e => { lost = e; return []; })]), w = { other: [], link: '', season: 0, ...r, list: (r.list || []).slice(), maybe: [] };
-  const neat = n => /^(amazon )?prime/i.test(n) ? 'Prime Video' : n, have = n => w.list.some(p => svcKey(p.name) === svcKey(n)), add = (name, how, url) => { name = neat(name); if (!have(name)) w.list.push({ name, how: [how], logo: '', url }); };
+  let lost = null; const anime = it.kind === 'anime', [r, m, cr] = await Promise.all([Api.hasMovies() ? Api.watch(it, c, s).catch(e => ({ known: false, failed: e })) : { known: false, list: [], other: [] }, light || !anime || !Api.streams ? [] : Api.streams(it, s).catch(e => { lost = e; return []; }), anime ? shelf(c) : null]), w = { other: [], link: '', season: 0, ...r, list: (r.list || []).slice() };
+  const have = n => w.list.some(p => svcKey(p.name) === svcKey(n)), add = (name, how, url) => { name = /^(amazon )?prime/i.test(name) ? 'Prime Video' : name; if (!have(name)) w.list.push({ name, how: [how], logo: '', url }); };
   for (const n in it.via || {}) if (it.via[n] > now() - 365 * DAY) add(n, 'You watched it here');
-  if (MAKERS.test(it.network || '')) add(it.network, 'Original');
   m.filter(x => x.country === c).forEach(x => add(x.name, (SHOP.test(x.name) ? 'Rent or buy' : 'Listed for ' + countryName(c)) + (x.old ? ', an earlier season' : ''), x.url));
-  const far = it.kind === 'anime' && !light ? (r.abroad || []) : [];
-  [...m, ...far].forEach(x => { if (x.country === c || (x.country ? !WORLD.test(x.name) : c === 'IN' && !HERE.test(x.name))) return; const name = !x.country && c === 'IN' && /disney/i.test(x.name) ? 'JioHotstar' : neat(x.name);
-    if (!have(name) && !w.maybe.some(p => svcKey(p.name) === svcKey(name))) w.maybe.push({ name, url: x.country ? '' : x.url, note: x.country ? (x.old ? 'An earlier season, listed for ' : 'Listed for ') + countryName(x.country) : 'Country not stated' }); });
-  w.other = w.other.filter(n => !have(n)); if ((w.failed || lost) && !w.list.length && !w.maybe.length) throw w.failed || lost; return w;
+  if (cr && [it.title, ...Object.values(it.titles || {})].some(t => t && cr.has(plainTitle(t)))) add('Crunchyroll', 'In its catalogue for ' + countryName(c) + (s > 1 ? ', which does not say the season' : ''));
+  w.other = w.other.filter(n => !have(n)); if ((w.failed || lost) && !w.list.length) throw w.failed || lost; return w;
 }
 // A search on the service itself where that is known, else the exact page, else JustWatch.
 function openAt(p, it, w) { const m = SEARCH_AT.find(x => x[0].test(p.name)); return p.url || (m ? m[1] + encodeURIComponent(it.title) : w.link || 'https://www.justwatch.com/' + watchIn().toLowerCase() + '/search?q=' + encodeURIComponent(it.title)); }
@@ -368,9 +374,9 @@ function watchBox(it) {
   if (!w || w.wait) return h`${head}<p class="dim">Checking…</p>`;
   if (w.error) { delete places[k]; return h`${head}<p>${w.error}</p>`; }
   const go = p => openAt(p, it, w);
-  const may = w.maybe.length ? h`<p class="dim">${w.list.length ? 'May also work in ' + where + ':' : 'Nothing is listed for ' + where + ', but these have it elsewhere and may work here too:'}</p><div class="wtw">${w.maybe.map(p => h`<a href="${go(p)}" target="_blank" rel="noopener"><i>${p.name[0]}</i><span><b>${p.name}</b><small>${p.note}</small></span></a>`)}</div>` : '';
-  if (!w.known && !w.list.length) return h`${head}${may || h`<p>The streaming list does not have this title.</p>`}`;
-  return h`${head}${w.list.length ? h`${w.season ? h`<p class="dim">For season ${w.season}</p>` : ''}<div class="wtw">${w.list.map(p => h`<a href="${go(p)}" target="_blank" rel="noopener">${p.logo ? h`<img src="${p.logo}" alt="" width="44" height="44" loading="lazy">` : h`<i>${p.name[0]}</i>`}<span><b>${p.name}</b><small>${p.how.join(', ')}</small></span></a>`)}</div>${w.other.length ? h`<p class="dim">Other seasons are also on ${w.other.join(', ')}.</p>` : ''}` : may ? '' : h`<p>Not listed on any streaming service in ${where} right now.</p>`}${may}${!w.known ? '' : h`<p><small>Streaming data from <a href="https://www.justwatch.com" target="_blank" rel="noopener">JustWatch</a>. <a href="${w.link}" target="_blank" rel="noopener">See all options</a></small></p>`}`;
+  const look = 'https://www.justwatch.com/' + c.toLowerCase() + '/search?q=' + encodeURIComponent(it.title);
+  if (!w.list.length) return h`${head}<p>No service is confirmed for ${where}.</p><p><small><a href="${look}" target="_blank" rel="noopener">Check on JustWatch</a></small></p>`;
+  return h`${head}${w.season ? h`<p class="dim">For season ${w.season}</p>` : ''}<div class="wtw">${w.list.map(p => h`<a href="${go(p)}" target="_blank" rel="noopener">${p.logo ? h`<img src="${p.logo}" alt="" width="44" height="44" loading="lazy">` : h`<i>${p.name[0]}</i>`}<span><b>${p.name}</b><small>${p.how.join(', ')}</small></span></a>`)}</div>${w.other.length ? h`<p class="dim">Other seasons are also on ${w.other.join(', ')}.</p>` : ''}<p><small>Streaming data from <a href="https://www.justwatch.com" target="_blank" rel="noopener">JustWatch</a>. <a href="${look}" target="_blank" rel="noopener">See all options</a></small></p>`;
 }
 
 /* ---------- one title ---------- */

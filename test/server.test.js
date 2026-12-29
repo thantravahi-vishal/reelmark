@@ -99,3 +99,7 @@ test('watching together, and MyAnimeList asks for its key once', async () => {
   const H = await moved(lib()), r = await H.call(0, 'join', { code: (await H.call(H.k, 'invite', { id: '' })).code, name: 'sis', pass: pass('z') }), v = [{ id: 'tv5', title: 'Five', kind: 'tv', v: 1 }]; await H.call(H.k, 'together', { votes: v }); assert.equal((await H.call(r.token, 'together', {})).deck.length, 1); assert.deepEqual((await H.call(r.token, 'together', { votes: v })).matches[0].who, ['vik']);
   assert.ok((await H.call(H.k, 'malLogin')).need); assert.match((await H.call(H.k, 'malLogin', { client: 'a'.repeat(32) })).url, /^https:\/\/myanimelist\.net\/.*client_id=a{32}/); assert.ok((await H.call(r.token, 'malLogin')).url);
 });
+test("Crunchyroll's catalogue is kept per country, names only, and only for people with a login", async () => {
+  const H = await moved(lib(show('tv1', 'One', 'plan', []))), send = async (k, b) => (await H.raw(b, '?f=scrobble&k=' + k)).json(), r = await send(H.k, { shelf: { country: 'IN', titles: ['Black Clover', ...Array.from({ length: 60 }, (_, i) => 'Show: ' + i)] } });
+  assert.equal(r.n, 61); assert.ok((await H.call(H.k, 'shelf', { c: 'IN' })).titles.includes('black clover')); assert.deepEqual((await H.call(H.k, 'shelf', { c: 'US' })).titles, []); assert.match((await send(H.k, { shelf: { country: 'IN', titles: ['a'] } })).error, /not complete/); assert.match((await H.call('x'.repeat(64), 'shelf', { c: 'IN' })).error, /no longer valid/);
+});
