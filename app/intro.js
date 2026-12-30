@@ -1,49 +1,71 @@
-/* The opening, drawn like the big moment of an anime: speed lines, one sword stroke, the name slides apart along the cut and snaps
-   back together, petals drift past, and the name moves up into its place on the page. All drawn here; no artwork or character is borrowed.
+/* The opening, drawn like the first shot of an anime film: a hill at dusk, someone looking up, a shooting star crosses the sky, and the
+   dust it leaves gathers into the name, which then moves up into its place on the page. All drawn here; no artwork or character is borrowed.
    Once per opening, not on reloads. A tap skips to the page. People who ask their device for less motion go straight in.
    A tap on the big name of the login page plays it again. */
 const playIntro = again => {
   const root = document.documentElement; let el = document.getElementById('intro');
   if (again) { if (el || !Look.intro()) return; el = document.createElement('div'); el.id = 'intro'; el.setAttribute('aria-hidden', 'true'); el.innerHTML = '<b></b><i></i><div class="name">Reel<span>mark</span></div>'; document.body.append(el); }
   else { let seen = false; try { seen = !!sessionStorage.getItem('reelmark-intro'); sessionStorage.setItem('reelmark-intro', '1'); } catch (e) { } if (!el) return; if (seen || !el.animate || !Look.intro()) return el.remove(); }
-  const word = el.querySelector('.name'), CUT = 420, JOIN = 900, HOLD = 1850, OUT = 620, EASE = 'cubic-bezier(.65,0,.15,1)', TILT = -9 * Math.PI / 180; let t0 = 0, left = 0, over = false;
+  const word = el.querySelector('.name'), STAR = 900, FALL = 1300, JOIN = 3000, HOLD = 4300, OUT = 800, EASE = 'cubic-bezier(.65,0,.15,1)'; let t0 = 0, left = 0, over = false;
   // An iPhone sometimes redraws only the coloured half of a name that was hidden, so a new copy takes its place and is drawn whole.
   const home = () => [...document.querySelectorAll('.login .name,#bar .name')].find(n => n.getBoundingClientRect().width), end = () => { if (!over) { over = true; root.classList.remove('landing'); el.remove(); const n = home(); if (n) n.replaceWith(n.cloneNode(true)); } };
-  setTimeout(end, 7000); // never in the way, whatever happens
+  setTimeout(end, 9000); // never in the way, whatever happens
 
-  /* Two copies of the name, each showing one side of the cut. */
-  const halves = () => {
-    const w = word.offsetWidth, h = word.offsetHeight, y = x => (h / 2 + (x - w / 2) * Math.tan(TILT)).toFixed(1), far = h * 2, slip = Math.min(46, w * .12), dx = Math.cos(TILT) * slip, dy = Math.sin(TILT) * slip;
-    return [[`polygon(-40px ${-far}px,${w + 40}px ${-far}px,${w + 40}px ${y(w + 40)}px,-40px ${y(-40)}px)`, 1], [`polygon(-40px ${far}px,${w + 40}px ${far}px,${w + 40}px ${y(w + 40)}px,-40px ${y(-40)}px)`, -1]].map(([clip, way]) => {
-      const n = word.cloneNode(true); n.className = 'name half'; n.style.clipPath = n.style.webkitClipPath = clip; el.append(n); const at = (k, gap) => `translate(${(dx * k * way).toFixed(1)}px,${(dy * k * way - gap * way).toFixed(1)}px)`;
-      n.animate([{ opacity: 0, transform: at(.15, 0) }, { opacity: 1, transform: at(.15, 0), offset: .02, easing: 'cubic-bezier(.05,.9,.2,1)' }, { opacity: 1, transform: at(1, 5), offset: .55, easing: 'cubic-bezier(.8,0,.9,.5)' }, { opacity: 1, transform: 'none' }], { duration: JOIN - CUT, delay: CUT, fill: 'both' }); return n;
-    });
+  const cv = document.createElement('canvas'), g = cv.getContext('2d'), W = innerWidth, H = innerHeight, k = Math.min(2, devicePixelRatio || 1), U = Math.min(W, H * .6) / 390; cv.width = W * k; cv.height = H * k; word.before(cv);
+  const rnd = (a, b) => a + Math.random() * (b - a), part = (t, a, b) => Math.max(0, Math.min(1, (t - a) / (b - a))), soft = p => p * p * (3 - 2 * p), slow = p => 1 - (1 - p) ** 3;
+  const sheet = (w, h, paint) => { const c = document.createElement('canvas'); c.width = Math.ceil(w * k); c.height = Math.ceil(h * k); const x = c.getContext('2d'); x.scale(k, k); paint(x); return c; };
+  // Painted once, then only moved: the sky, the clouds, two rows of far hills and the near one.
+  const TALL = H * 1.12, sky = g && sheet(W, TALL, x => {
+    const c = x.createLinearGradient(0, 0, 0, TALL); [[0, '#070b24'], [.32, '#17195a'], [.55, '#4a2b86'], [.7, '#a5437f'], [.81, '#f0795f'], [.9, '#ffc27a']].forEach(([a, b]) => c.addColorStop(a, b)); x.fillStyle = c; x.fillRect(0, 0, W, TALL);
+    x.save(); x.translate(W * .5, H * .28); x.rotate(-.7); for (let n = 0; n < 420; n++) { const y = (rnd(-1, 1) + rnd(-1, 1)) * H * .07; x.globalAlpha = rnd(.08, .4); x.fillStyle = '#dfe3ff'; x.fillRect(rnd(-H * .6, H * .6), y, rnd(.5, 1.3), rnd(.5, 1.3)); } x.restore(); // the milky way
+    for (let n = 0; n < 150; n++) { const y = rnd(0, .62); x.globalAlpha = (1 - y / .66) * rnd(.4, 1); x.fillStyle = '#fff'; x.beginPath(); x.arc(rnd(0, W), y * H, rnd(.4, 1.2), 0, 7); x.fill(); }
+  });
+  const cloud = (x, cx, cy, w, top, low) => { const h = w * .16, c = x.createLinearGradient(0, cy - h * 1.6, 0, cy + h * .5); c.addColorStop(0, top); c.addColorStop(1, low); x.fillStyle = c; x.beginPath(); for (let n = 0; n < 9; n++) { const a = n / 8, r = h * (.35 + .85 * Math.sin(a * 3.14) * rnd(.7, 1.15)); x.moveTo(cx + (a - .5) * w + r, cy); x.arc(cx + (a - .5) * w, cy, r, 0, 7); } x.fill(); };
+  const clouds = g && sheet(W * 1.5, H, x => { x.globalAlpha = .5; for (const [a, y, w] of [[.12, .72, .5], [.5, .765, .7], [.86, .7, .55]]) cloud(x, W * 1.5 * a, H * y, W * w, '#ffb79a', '#a5437f00'); x.globalAlpha = .75; for (const [a, y, w] of [[.3, .8, .6], [.72, .815, .7]]) cloud(x, W * 1.5 * a, H * y, W * w, '#ffd9a8', '#f0795f00'); });
+  const ridge = (x, base, rise, colour, seed) => { x.fillStyle = colour; x.beginPath(); x.moveTo(0, H * 1.2); for (let a = 0; a <= W * 1.2 + 8; a += 8) x.lineTo(a, base - rise * (Math.sin(a / W * 5 + seed) * .5 + Math.sin(a / W * 11 + seed * 2) * .25 + .5)); x.lineTo(W * 1.2 + 8, H * 1.2); x.fill(); };
+  const far = g && sheet(W * 1.2, H * 1.2, x => { ridge(x, H * .86, H * .05, '#7c3b78', 1); ridge(x, H * .895, H * .045, '#472763', 3.2); });
+  const FX = W * .7, hill = x => H * .955 - H * .05 * Math.exp(-(((x - FX) / (W * .42)) ** 2)), near = g && sheet(W, H * 1.2, x => { x.fillStyle = '#0d0a26'; x.beginPath(); x.moveTo(0, H * 1.2); for (let a = 0; a <= W + 4; a += 4) x.lineTo(a, hill(a)); x.lineTo(W + 4, H * 1.2); x.fill(); });
+  const grass = Array.from({ length: Math.round(W / 5) }, (_, n) => ({ x: n * 5 + rnd(0, 5), h: rnd(5, 15) * U, w: rnd(.9, 1.9) * U, r: rnd(0, 6) })), twinkle = Array.from({ length: 16 }, () => ({ x: rnd(0, W), y: rnd(.02, .5) * H, r: rnd(2.5, 6) * U, p: rnd(0, 6.3), v: rnd(1.5, 3) }));
+
+  /* Someone on the hill, seen from behind, looking up: spiky hair, a long coat and a scarf in the wind. 78 units tall, feet at 0,0. */
+  const someone = t => {
+    const w = Math.sin(t / 420), w2 = Math.sin(t / 310 + 1); g.save(); g.translate(FX, hill(FX) + 2 * U); g.scale(U * 1.15, U * 1.15); g.lineJoin = g.lineCap = 'round';
+    g.fillStyle = '#0d0a26'; g.beginPath(); g.moveTo(-8, -30); g.lineTo(-9, 0); g.lineTo(-3, 0); g.lineTo(-.5, -26); g.lineTo(3, 0); g.lineTo(9, 0); g.lineTo(7, -30); g.fill(); // legs
+    g.beginPath(); g.moveTo(-9, -57); g.quadraticCurveTo(0, -61, 9, -57); g.quadraticCurveTo(12, -46, 10, -36); g.quadraticCurveTo(11, -26, 9 + w, -17); g.quadraticCurveTo(-4, -14, -17 + w * 3, -17 + w2 * 2); g.quadraticCurveTo(-11, -32, -11, -44); g.quadraticCurveTo(-11, -52, -9, -57); g.fill(); // coat
+    g.beginPath(); g.arc(.5, -67, 7.6, 0, 7); g.fill(); g.beginPath(); g.moveTo(7, -63); [[13, -67], [8.5, -70], [12, -77], [5.5, -75], [4, -83], [-1, -76], [-7, -81 + w * .6], [-6.5, -74], [-15, -74 + w], [-9, -68], [-15, -64 + w2], [-7.500, -62], [-4, -59]].forEach(([a, b]) => g.lineTo(a, b)); g.fill(); // hair
+    g.fillStyle = '#ff6b5e'; g.beginPath(); g.moveTo(8, -60); g.quadraticCurveTo(0, -56, -8, -60); g.lineTo(-8, -55); g.quadraticCurveTo(0, -52, 8, -55); g.fill(); // scarf
+    g.beginPath(); g.moveTo(-6, -59); g.bezierCurveTo(-18, -64 + w * 4, -26, -52 + w2 * 5, -42, -60 + w * 7); g.lineTo(-40, -53 + w * 7); g.bezierCurveTo(-26, -45 + w2 * 5, -17, -56 + w * 4, -6, -54); g.fill();
+    g.strokeStyle = '#ffb38a'; g.lineWidth = .9; g.globalAlpha *= .8; g.beginPath(); g.moveTo(9.400, -56); g.quadraticCurveTo(12.300, -46, 10.300, -36); g.quadraticCurveTo(11.300, -26, 9.300 + w, -17.500); g.stroke(); g.restore(); // the last light on one side
   };
 
-  /* Everything that is not the name. Colours come from the chosen theme; only the petals have their own. */
-  const css = getComputedStyle(root), INK = css.getPropertyValue('--ink').trim() || '#fff', GOLD = css.getPropertyValue('--accent').trim() || '#e6ad5e', cv = document.createElement('canvas'), g = cv.getContext('2d'); word.before(cv);
-  const W = innerWidth, H = innerHeight, k = Math.min(2, devicePixelRatio || 1), cx = W / 2, cy = H * .47, R = Math.hypot(W, H) / 2 + 40, S = Math.min(W, 520); cv.width = W * k; cv.height = H * k; if (g) g.scale(k, k);
-  const rnd = (a, b) => a + Math.random() * (b - a), part = (t, a, b) => Math.max(0, Math.min(1, (t - a) / (b - a))), slow = p => 1 - (1 - p) ** 3;
-  const lines = Array.from({ length: 64 }, (_, i) => ({ a: (i + Math.random() * .8) / 64 * 6.283, w: rnd(.004, .016), r: rnd(.34, .72), gold: Math.random() < .3 })), sparks = Array.from({ length: 34 }, () => ({ s: rnd(-.5, .5), v: rnd(60, 300), a: TILT + (Math.random() < .5 ? -1 : 1) * rnd(.3, 1.5), l: rnd(.35, .8), z: rnd(.8, 2.2) }));
-  const petals = Array.from({ length: 22 }, () => ({ x: rnd(-.5, 1), y: rnd(-.15, .95), v: rnd(.1, .26), f: rnd(.03, .12), z: rnd(5, 12), r: rnd(0, 6.3), q: rnd(1.4, 3.4), c: ['#ffc2d4', '#f79ab8', '#ffdce6'][Math.floor(rnd(0, 3))], d: rnd(0, 300) }));
-  const blade = (from, to, thick, colour, alpha) => { // a stroke that is thin at both ends, a little curved like a swing
-    if (to <= from) return; g.save(); g.translate(cx, cy); g.rotate(TILT); g.globalAlpha = alpha; g.fillStyle = colour; const a = (from * 2 - 1) * R, b = (to * 2 - 1) * R, m = (a + b) / 2; g.beginPath(); g.moveTo(a, 0); g.quadraticCurveTo(m, -thick, b, 0); g.quadraticCurveTo(m, thick * .55, a, 0); g.fill(); g.restore();
+  /* The star's way across, and the dust: every grain has a place in the name to end in. */
+  const NY = H * .4, way = p => [W * 1.12 - p * W * 1.35, H * .06 + p * H * .3 + Math.sin(p * 3.14) * -H * .03]; let dust = [];
+  const grains = () => {
+    const a = word.getBoundingClientRect(), f = getComputedStyle(word), w = Math.ceil(a.width), h = Math.ceil(a.height), c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); x.font = f.fontWeight + ' ' + f.fontSize + ' ' + f.fontFamily; x.textBaseline = 'middle';
+    const m = x.measureText('Reelmark').width, part1 = x.measureText('Reel').width / m * w; x.save(); x.scale(w / m, 1); x.fillText('Reelmark', 0, h / 2); x.restore(); const d = x.getImageData(0, 0, w, h).data, all = [];
+    for (let y = 0; y < h; y += 2) for (let q = 0; q < w; q += 2) if (d[(y * w + q) * 4 + 3] > 130) all.push([q, y]);
+    const step = Math.max(1, all.length / 1100); for (let n = 0; n < all.length; n += step) { const [q, y] = all[Math.floor(n)], p = 1 - (a.left + q) / W, from = way((W * 1.12 - (a.left + q) * .9 - W * .05) / (W * 1.35)); dust.push({ x: from[0] + rnd(-14, 14), y: from[1] + rnd(-8, 8), to: [a.left + q, a.top + y], at: STAR + 150 + p * 700 + rnd(0, 350), long: rnd(900, 1350), bend: rnd(-46, 46), z: rnd(1.1, 2.1), gold: q > part1 }); }
   };
+
   function draw() {
-    if (over || !g) return; requestAnimationFrame(draw); if (!t0) return; const t = performance.now() - t0, fade = left ? 1 - part(performance.now() - left, 0, OUT * .55) : 1; g.clearRect(0, 0, W, H); if (!fade) return;
-    // speed lines: closing in on the name, then thrown outwards by the cut
-    const near = part(t, 0, CUT), gone = part(t, CUT, CUT + 520); if (gone < 1) for (const l of lines) { const r = R * (1.25 - (1.25 - l.r) * slow(near) + gone * .7); g.globalAlpha = fade * (l.gold ? .75 : .42) * near * (1 - gone); g.fillStyle = l.gold ? GOLD : INK; g.beginPath(); g.moveTo(cx + Math.cos(l.a) * r, cy + Math.sin(l.a) * r); g.lineTo(cx + Math.cos(l.a - l.w) * R * 1.6, cy + Math.sin(l.a - l.w) * R * 1.6); g.lineTo(cx + Math.cos(l.a + l.w) * R * 1.6, cy + Math.sin(l.a + l.w) * R * 1.6); g.fill(); }
-    // the stroke
-    if (t > CUT - 130) { const head = slow(part(t, CUT - 130, CUT + 40)), tail = part(t, CUT, CUT + 330) ** 2; blade(tail, head, S * .05, GOLD, fade * .55); blade(tail, head, S * .02, INK, fade); }
-    // when the halves meet: light along the cut and sparks from it
-    const hit = part(t, JOIN - 20, JOIN + 380); if (hit > 0 && hit < 1) blade(.5 - .34 * slow(hit), .5 + .34 * slow(hit), S * .022 * (1 - hit), GOLD, fade * (1 - hit));
-    const s = (t - JOIN) / 1000; if (s > 0 && s < .9) for (const p of sparks) { const q = s / p.l; if (q >= 1) continue; const d = p.v * slow(q), x = cx + p.s * S * .72 + Math.cos(p.a) * d * .6, y = cy + p.s * S * .72 * Math.tan(TILT) + Math.sin(p.a) * d + 130 * s * s; g.globalAlpha = fade * (1 - q); g.fillStyle = GOLD; g.beginPath(); g.arc(x, y, p.z * (1 - q * .6), 0, 7); g.fill(); }
-    // petals, carried by the wind of the stroke
-    for (const p of petals) { const u = (t - CUT - p.d) / 1000; if (u < 0) continue; const gust = .3 * (1 - Math.exp(-u * 3)), x = (p.x + p.v * u + gust) * W, y = (p.y + p.f * u) * H + Math.sin(u * p.q + p.r) * 12, turn = p.r + u * p.q; g.save(); g.translate(x, y); g.rotate(turn); g.scale(1, .45 + .55 * Math.abs(Math.cos(turn * 1.3))); g.globalAlpha = fade * Math.min(1, u * 4) * .9; g.fillStyle = p.c; const z = p.z; g.beginPath(); g.moveTo(0, z); g.bezierCurveTo(-z, z * .3, -z * .7, -z * .9, -z * .18, -z); g.lineTo(0, -z * .72); g.lineTo(z * .18, -z); g.bezierCurveTo(z * .7, -z * .9, z, z * .3, 0, z); g.fill(); g.restore(); }
+    if (over || !g) return; requestAnimationFrame(draw); if (!t0) return; const t = performance.now() - t0, fade = left ? 1 - soft(part(performance.now() - left, 0, OUT * .7)) : 1, pan = soft(part(t, 0, HOLD)), show = soft(part(t, 0, 800)); g.setTransform(k, 0, 0, k, 0, 0); g.clearRect(0, 0, W, H); if (!fade) return;
+    const all = fade * show; g.globalAlpha = all; // the view sinks slowly from the sky to the hill
+    g.drawImage(sky, 0, -H * .1 * pan, W, TALL);
+    for (const s of twinkle) { const b = Math.max(0, Math.sin(t / 1000 * s.v + s.p)); if (!b) continue; g.globalAlpha = all * b * .9; g.fillStyle = '#fff'; const y = s.y - H * .1 * pan, r = s.r * b; g.beginPath(); g.moveTo(s.x, y - r); g.quadraticCurveTo(s.x, y, s.x + r, y); g.quadraticCurveTo(s.x, y, s.x, y + r); g.quadraticCurveTo(s.x, y, s.x - r, y); g.quadraticCurveTo(s.x, y, s.x, y - r); g.fill(); }
+    g.globalAlpha = all; g.drawImage(clouds, -W * .12 - W * .1 * t / HOLD, H * .06 * (1 - pan), W * 1.5, H); g.drawImage(far, -W * .1, H * .09 * (1 - pan), W * 1.2, H * 1.2);
+    g.save(); g.translate(0, H * .16 * (1 - pan)); g.drawImage(near, 0, 0, W, H * 1.2); g.strokeStyle = '#0d0a26'; for (const b of grass) { const y = hill(b.x) + 2, s = (Math.sin(t / 500 + b.x / 60 + b.r * .2) - .8) * b.h * .35; g.lineWidth = b.w; g.beginPath(); g.moveTo(b.x, y); g.quadraticCurveTo(b.x, y - b.h * .6, b.x + s, y - b.h); g.stroke(); } someone(t); g.restore();
+    // the shooting star
+    const p = part(t, STAR, STAR + FALL); if (p > 0 && p < 1) {
+      const [x, y] = way(p), glow = Math.min(1, p * 6, (1 - p) * 8); g.globalAlpha = all * glow; g.globalCompositeOperation = 'lighter';
+      for (let n = 0; n < 26; n++) { const q = p - n * .011; if (q < 0) break; const [a, b] = way(q), [c, d] = way(q - .012), f = 1 - n / 26; g.strokeStyle = n < 7 ? '#ffffff' : '#ffc98a'; g.globalAlpha = all * glow * f * f * .8; g.lineWidth = 5 * U * f; g.lineCap = 'round'; g.beginPath(); g.moveTo(a, b); g.lineTo(c, d); g.stroke(); }
+      const c = g.createRadialGradient(x, y, 0, x, y, 46 * U); c.addColorStop(0, '#ffffff'); c.addColorStop(.12, '#ffe9c8cc'); c.addColorStop(.4, '#ff9f7a33'); c.addColorStop(1, '#ff9f7a00'); g.globalAlpha = all * glow; g.fillStyle = c; g.fillRect(x - 46 * U, y - 46 * U, 92 * U, 92 * U); g.globalCompositeOperation = 'source-over';
+    }
+    // its dust becomes the name
+    const done = 1 - part(t, JOIN - 100, JOIN + 500); if (done) for (const d of dust) { const u = (t - d.at) / d.long; if (u <= 0) continue; const q = soft(Math.min(1, u)), side = Math.sin(q * 3.14) * d.bend, z = d.z * (u < 1 ? 1 + .5 * Math.sin(u * 14 + d.bend) : 1); g.globalAlpha = fade * done * Math.min(1, u * 5); g.fillStyle = d.gold ? '#ffcf86' : '#ffffff'; g.fillRect(d.x + (d.to[0] - d.x) * q + side, d.y + (d.to[1] - d.y) * q + side * .3, z, z); }
   }
 
   function leave() {
-    if (left || over) return; left = performance.now(); el.classList.add('whole');
+    if (left || over) return; left = performance.now(); el.classList.add('whole', 'out'); const was = getComputedStyle(word).opacity; word.style.animation = 'none'; word.style.opacity = 1; if (was < .95) word.animate({ opacity: [was, 1] }, 250);
     try {
       const to = home(), a = word.getBoundingClientRect(), b = to && to.getBoundingClientRect(), o = { duration: OUT, easing: EASE, fill: 'forwards' };
       el.querySelectorAll('i,.kana').forEach(x => x.animate({ opacity: [0] }, { ...o, duration: OUT * .4 })); el.querySelector('b').animate({ opacity: [1, 0] }, { ...o, easing: 'ease-out', delay: OUT * .5, duration: OUT * .5 });
@@ -51,15 +73,15 @@ const playIntro = again => {
         root.classList.add('landing'); const r = document.createRange(); r.selectNodeContents(to); const c = r.getBoundingClientRect(), k = c.width / a.width;
         word.animate({ transform: ['none', `translate(${c.left - a.left}px,${c.top + c.height / 2 - a.top - a.height * k / 2}px) scale(${k})`] }, o);
       } else word.animate({ opacity: [1, 0], transform: ['none', 'scale(.97)'] }, { ...o, duration: OUT * .6 });
-      const main = document.getElementById('view'); if (main) main.animate({ opacity: [0, 1], transform: ['translateY(14px)', 'none'] }, { duration: OUT * .9, delay: OUT * .5, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards' });
+      const main = document.getElementById('view'); if (main && !again) main.animate({ opacity: [0, 1], transform: ['translateY(14px)', 'none'] }, { duration: OUT * .9, delay: OUT * .5, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards' });
       setTimeout(end, OUT + 30);
     } catch (e) { end(); }
   }
   // Leaves when the name has been seen and the library is there, or after a while without it.
-  const wait = () => { if (over || left) return; const t = performance.now() - t0; if (t > JOIN) el.classList.add('whole'); if (t > HOLD && (!document.querySelector('#view > .wait') || t > 3600)) leave(); else setTimeout(wait, 16); };
+  const wait = () => { if (over || left) return; const t = performance.now() - t0; if (t > JOIN - 350) el.classList.add('whole'); if (t > HOLD && (!document.querySelector('#view > .wait') || t > 6000)) leave(); else setTimeout(wait, 40); };
   const go = () => {
     if (t0 || over) return; t0 = performance.now();
-    try { const n = document.createElement('div'); n.className = 'kana'; [...'リールマーク'].forEach((c, i) => { const s = document.createElement('span'); s.textContent = c; s.style.animationDelay = JOIN + 60 + i * 55 + 'ms'; n.append(s); }); el.append(n); halves(); el.animate({ transform: ['none', 'translate(-5px,3px)', 'translate(4px,-2px)', 'translate(-2px,1px)', 'none'] }, { duration: 200, delay: JOIN - 10 }); draw(); } catch (e) { el.classList.add('whole'); }
+    try { const n = document.createElement('div'); n.className = 'kana'; [...'リールマーク'].forEach((c, i) => { const s = document.createElement('span'); s.textContent = c; s.style.animationDelay = JOIN + 250 + i * 110 + 'ms'; n.append(s); }); el.append(n); grains(); draw(); } catch (e) { el.classList.add('whole'); }
     el.classList.add('go'); wait();
   };
   el.addEventListener('pointerdown', e => { e.preventDefault(); go(); leave(); });
