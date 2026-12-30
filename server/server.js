@@ -6,7 +6,7 @@
    It took over from a Google script. The first time someone opens the app or logs in, this server asks the Google script whether
    the login is right and copies that person's library. After that both are kept in step until the owner switches Google off.
    ============================================================ */
-const VERSION = 11, MAX_PEOPLE = 11, OWNER = 'owner', MIN = 6e4, HOUR = 36e5;
+const VERSION = 12, MAX_PEOPLE = 11, OWNER = 'owner', MIN = 6e4, HOUR = 36e5;
 const GONE = 'This helper link is no longer valid.'; // the app logs a device out when it reads "no longer valid"
 const LATER = 'Google did not answer just now, so nothing was changed. Try again in a few minutes.';
 const WAIT_MAX = 400, WAIT_WARN = 300;
@@ -65,7 +65,7 @@ export class House {
   setPerson(id, o) { const l = this.people(); let p = l.find(x => x.id === id); if (!p) l.push(p = { id }); Object.assign(p, o); this.set('people', l); return p; }
   newToken(id) { const t = hex(32); this.my(id).set('token', t); return t; }
   who(k) { return typeof k === 'string' && k.length >= 32 ? (this.people().find(p => this.my(p.id).get('token') === k) || {}).id : undefined; }
-  about(id) { const p = this.person(id) || {}; return { v: VERSION, name: p.name || '', owner: id === OWNER, email: '', cloud: true, google: !!this.my(id).get('google') }; }
+  about(id) { const p = this.person(id) || {}; return { v: VERSION, name: p.name || '', owner: id === OWNER, email: '', cloud: true, google: !!this.my(id).get('google'), tracked: !!this.my(id).get('direct') }; }
   tmdb(id) { return this.my(id).get('tmdb') || this.my(OWNER).get('tmdb') || ''; }
   zone(id) { setZone(this.my(id).get('tz') || this.my(OWNER).get('tz') || 'Asia/Kolkata'); } // call before anything that works with days or hours
   async opened(id) { const m = this.my(id); return { token: m.get('token') || this.newToken(id), me: this.about(id), cfg: { tmdb: this.tmdb(id), country: m.get('country') || '' }, pushKey: (await this.keys()).pub }; }
@@ -286,7 +286,7 @@ export class House {
   beat(id, l) {
     const m = this.my(id), b = m.get('beats', {}), now = Date.now();
     (Array.isArray(l) ? l : []).slice(0, 5).forEach(x => { if (!/^(Crunchyroll|Netflix|Prime)$/.test(x.name)) return; const o = b[x.name] || { ok: 0 }; o.at = now; if (x.ok) { o.ok = now; o.why = ''; delete o.told; } else { if (!o.ok && !o.since) o.since = now; o.why = String(x.why || '').slice(0, 200); } b[x.name] = o; });
-    m.set('beats', b); return { ok: true };
+    m.set('beats', b); m.set('direct', now); return { ok: true }; // the script talks to this server, not to Google
   }
 
   /* ---------- the widget, Siri and watching together ---------- */

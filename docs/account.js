@@ -60,12 +60,15 @@ function movedNote() {
 }
 /* Emails are gone, and Google only helps with the move. The Google script reads these two settings, so it goes quiet as well.
    Google is dropped by itself once nothing is only there: the watch history comes to the new server and everyone invited has moved. */
+let leaveErr = '';
+// The history script is on the new server when it was said to be pasted, or when the server has heard from it directly.
+const scriptMoved = () => !Object.keys(local.beats || {}).length || !!(local.me && local.me.tracked) || !!(local.moved && local.moved.tracking === undefined);
 async function leaveGoogle() {
   const st = S.settings; if (DEMO || !local.helper || local.expired || !local.lastSync || syncErr) return;
   if (st.animeEmail !== false || st.dailyEmail !== false) { st.animeEmail = st.dailyEmail = false; st.updated = now(); save(); }
   if (!onCloud() || !local.me || !local.me.owner || !local.me.google) return;
-  const pasted = local.moved && local.moved.tracking === undefined; if (Object.keys(local.beats || {}).length && !pasted) return;
-  try { if ((await helper('listPeople')).people.some(p => !p.id)) return; await leaveNow(); } catch (e) { } // tried again the next time the app opens
+  if (local.me.tracked && local.moved && local.moved.tracking) { delete local.moved.tracking; saveLocal(); render(); } if (!scriptMoved()) return;
+  try { if ((await helper('listPeople')).people.some(p => !p.id)) return; await leaveNow(); leaveErr = ''; } catch (e) { leaveErr = e.message; } // tried again the next time the app opens
 }
 async function leaveNow() {
   if (!await syncNow(true)) throw new Error('Your latest changes could not be saved just now. Try again in a minute.');
@@ -73,8 +76,14 @@ async function leaveNow() {
 }
 const lastNote = () => !local.lastStep ? '' : h`<div class="panel" id="last"><h3>Reelmark no longer uses Google</h3><p>One last step: delete the old script, which may still send a monthly backup email.</p><ol class="steps"><li>Open <a href="https://script.google.com/home" target="_blank" rel="noopener">script.google.com</a> and find your Reelmark project.</li><li>Tap the three dots beside it, then Remove.</li></ol><p>Calendar, RSS and Siri links you copied before the move stop working then. Copy them again from Setup. The Reelmark folder in your Google Drive only holds old copies.</p><button class="btn soft" data-do="laststep">I removed it</button></div>`;
 let folks = null;
+/* Setup always says where things stand with Google, and what is holding it. */
+function googlePanel() {
+  if (!local.me) return ''; if (!local.me.google) return local.lastStep ? '' : h`<div class="panel" id="cloud"><h3>Google is no longer used</h3><p>Your library is on Cloudflare only. If a Reelmark project is still at <a href="https://script.google.com/home" target="_blank" rel="noopener">script.google.com</a>, you can remove it.</p></div>`;
+  const left = (folks || []).filter(p => !p.id).map(p => p.name), script = !scriptMoved(); if (script) loadAuto();
+  return h`<div class="panel" id="cloud"><h3>Google is still connected</h3><p>Reelmark runs on Cloudflare. Google only stays as a second copy ${script || left.length ? 'until this is done:' : 'and nothing needs it any more.'}</p>${script ? h`<p><b>Your Scriptable script.</b> Copy it, paste it over your Reelmark script in Scriptable, and run it once.</p><div class="row"><button class="btn" data-do="autocopy">Copy my script</button></div>` : ''}${left.length ? h`<p><b>${joinWords(left)}.</b> They have to open Reelmark once, so their library moves too.</p>` : ''}${leaveErr ? h`<p class="dim">${leaveErr}</p>` : ''}${script || left.length ? '' : h`<button class="btn soft" data-do="leavegoogle">Stop using Google</button>`}</div>`;
+}
 const peopleRows = () => !folks ? h`<p class="dim">Loading…</p>` : folks.length ? h`${folks.map(p => !p.id ? h`<div class="person"><b>${p.name}</b><small>Not moved yet</small></div>` : h`<div class="person"><b>${p.name}</b><button class="btn soft" data-do="resetperson" data-id="${p.id}" data-v="${p.name}">New password</button><button class="btn soft" data-do="removeperson" data-id="${p.id}" data-v="${p.name}">Remove</button></div>`)}` : h`<p class="dim">Nobody else yet.</p>`;
-async function loadPeople() { try { folks = (await helper('listPeople')).people; if ($('#people')) $('#people').innerHTML = put(peopleRows()); } catch (e) { if ($('#people')) $('#people').textContent = e.message; } }
+async function loadPeople() { try { folks = (await helper('listPeople')).people; if ($('#people')) $('#people').innerHTML = put(peopleRows()); if ($('#cloud') && onCloud()) $('#cloud').outerHTML = put(googlePanel()); } catch (e) { if ($('#people')) $('#people').textContent = e.message; } }
 
 /* The password never leaves this device: the helper only gets this stretched form of it. */
 async function stretch(name, pass) {
@@ -128,7 +137,7 @@ Object.assign(DO, {
   movedone() { delete local.moved.tracking; saveLocal(); render(); return leaveGoogle(); },
   async leavegoogle() {
     const left = (await helper('listPeople')).people.filter(p => !p.id).map(p => p.name); if (left.length) return toast('Wait until ' + left.join(' and ') + ' opened Reelmark once. Their library is still only on Google.');
-    if (local.moved && local.moved.tracking) return toast('First paste the new script in Scriptable. The note is on Home.');
+    if (!scriptMoved()) return toast('First paste the new script in Scriptable and run it once.');
     ask('Stop using Google?', 'Reelmark takes one last look for changes there, then never contacts it again. Your lists and history stay as they are.', 'Stop using it', async () => { $('#dlg').close(); toast('Taking a last look…'); await leaveNow(); });
   },
   laststep() { delete local.lastStep; saveLocal(); render(); },
