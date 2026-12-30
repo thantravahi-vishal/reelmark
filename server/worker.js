@@ -858,7 +858,7 @@ return { DAY, KINDS, xml, NEWEST, answer, applyScrobble, applySweep, currentSeen
    It took over from a Google script. The first time someone opens the app or logs in, this server asks the Google script whether
    the login is right and copies that person's library. After that both are kept in step until the owner switches Google off.
    ============================================================ */
-const VERSION = 13, MAX_PEOPLE = 11, OWNER = 'owner', MIN = 6e4, HOUR = 36e5;
+const VERSION = 14, MAX_PEOPLE = 11, OWNER = 'owner', MIN = 6e4, HOUR = 36e5;
 const GONE = 'This helper link is no longer valid.'; // the app logs a device out when it reads "no longer valid"
 const LATER = 'Google did not answer just now, so nothing was changed. Try again in a few minutes.';
 const WAIT_MAX = 400, WAIT_WARN = 300;
@@ -917,7 +917,7 @@ export class House {
   setPerson(id, o) { const l = this.people(); let p = l.find(x => x.id === id); if (!p) l.push(p = { id }); Object.assign(p, o); this.set('people', l); return p; }
   newToken(id) { const t = hex(32); this.my(id).set('token', t); return t; }
   who(k) { return typeof k === 'string' && k.length >= 32 ? (this.people().find(p => this.my(p.id).get('token') === k) || {}).id : undefined; }
-  about(id) { const p = this.person(id) || {}; return { v: VERSION, name: p.name || '', owner: id === OWNER, email: '', cloud: true, google: !!this.my(id).get('google'), tracked: !!this.my(id).get('direct') }; }
+  about(id) { const p = this.person(id) || {}; return { v: VERSION, name: p.name || '', owner: id === OWNER, email: '', cloud: true, google: !!this.my(id).get('google'), tracked: !!this.my(id).get('direct'), links: !!this.get('links key') }; }
   tmdb(id) { return this.my(id).get('tmdb') || this.my(OWNER).get('tmdb') || ''; }
   zone(id) { setZone(this.my(id).get('tz') || this.my(OWNER).get('tz') || 'Asia/Kolkata'); } // call before anything that works with days or hours
   async opened(id) { const m = this.my(id); return { token: m.get('token') || this.newToken(id), me: this.about(id), cfg: { tmdb: this.tmdb(id), country: m.get('country') || '' }, pushKey: (await this.keys()).pub }; }
@@ -1028,7 +1028,7 @@ export class House {
   /* ---------- what the app asks for ---------- */
   actions() {
     return {
-      ping: () => ({ ok: true }), pairCode: id => this.pairCode(id),
+      ping: () => ({ ok: true }), pairCode: id => this.pairCode(id), linkKey: (id, b) => this.linkKey(id, b), links: (id, b) => this.links(b),
       pull: id => ({ rev: this.my(id).get('rev', 0), state: this.library(id), beats: this.my(id).get('beats', {}), missed: this.missed(id) }),
       push: async (id, b) => {
         const m = this.my(id), pub = (await this.keys()).pub; if (b.rev !== m.get('rev', 0)) return { conflict: true, rev: m.get('rev', 0), state: this.library(id) };
@@ -1142,6 +1142,26 @@ export class House {
   stock(x) {
     const titles = [...new Set((Array.isArray(x.titles) ? x.titles : []).slice(0, 8000).map(t => lib.plainTitle(String(t).slice(0, 200))).filter(Boolean))]; if (!/^[A-Z]{2}$/.test(x.country || '') || titles.length < 50) return { error: 'That catalogue was not complete.' };
     this.set('shelf ' + x.country, { at: Date.now(), titles }); return { ok: true, n: titles.length };
+  }
+  /* Direct links into the streaming services, from Movie of the Night (TMDB passes on none). Its free plan answers 1,000 questions a month and then stops,
+     so an answer is kept for two weeks and shared by everyone here, and after a refusal nothing is asked for some hours. */
+  async askLinks(path, k) {
+    let r; try { r = await fetch('https://api.movieofthenight.com/v4/' + path, { headers: { 'X-API-Key': k, 'User-Agent': 'Reelmark' }, signal: AbortSignal.timeout(8000) }); } catch (e) { throw Object.assign(new Error('Movie of the Night could not be reached.'), { status: 0 }); }
+    if (r.status === 404) return null; if (!r.ok) throw Object.assign(new Error('Movie of the Night answered with error ' + r.status + '.'), { status: r.status }); return r.json();
+  }
+  async linkKey(id, b) {
+    this.ownerOnly(id); const k = String(b.key || '').trim(); if (k && !/^[\w.-]{16,200}$/.test(k)) throw new Error('That does not look like a key.');
+    if (k) try { await this.askLinks('countries/in', k); } catch (e) { throw e.status === 401 || e.status === 403 ? new Error('Movie of the Night did not accept this key.') : e; }
+    this.set('links key', k || null); this.set('links pause', null); return { me: this.about(id) };
+  }
+  async links(b) {
+    const k = this.get('links key'), c = String(b.c || ''), what = (b.movie ? 'movie/' : 'tv/') + (+b.id || 0); if (!k || !+b.id || !/^[A-Z]{2}$/.test(c)) return { list: [] };
+    const at = 'link ' + what + ' ' + c, old = this.get(at), now = Date.now(); if (old && old.at > now - 14 * lib.DAY || this.get('links pause', 0) > now) return { list: old ? old.list : [] };
+    try {
+      const r = await this.askLinks('shows/' + what + '?country=' + c.toLowerCase() + '&series_granularity=show', k), best = { subscription: 0, free: 1, addon: 2, rent: 3, buy: 4 }, list = [];
+      ((r && r.streamingOptions && r.streamingOptions[c.toLowerCase()]) || []).filter(o => o.service && o.type in best && /^https:\/\/[^\s"<>]+$/.test(o.link || '')).sort((a, z) => best[a.type] - best[z.type]).forEach(o => { const name = String(o.type === 'addon' && o.addon ? o.addon.name : o.service.name).slice(0, 60); if (!list.some(x => x.name === name)) list.push({ name, on: String(o.service.name).slice(0, 60), type: o.type, url: o.link.slice(0, 600) }); });
+      this.set(at, { at: now, list: list.slice(0, 20) }); return { list };
+    } catch (e) { this.set('links pause', now + (e.status ? 6 * HOUR : 5 * MIN)); return { list: old ? old.list : [] }; }
   }
   // The iPhone script says how each service went, every time.
   beat(id, l) {

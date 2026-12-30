@@ -173,7 +173,7 @@ const RealApi = (() => {
       add(c.flatrate, 'Subscription'); add(c.free, 'Free'); add(c.ads, 'Free with ads'); add(c.rent, 'Rent'); add(c.buy, 'Buy'); return out;
     };
     const show = pick(all), part = pick(one), link = ((one && one.results && one.results[country]) || (all && all.results && all.results[country]) || {}).link || '';
-    return { known: true, season: part.length ? season : 0, list: part.length ? part : show, other: part.length ? show.filter(s => !part.some(p => p.name === s.name)).map(s => s.name) : [], link: /^https:\/\/www\.themoviedb\.org\//.test(link) ? link : 'https://www.themoviedb.org' + base + '/watch?locale=' + country };
+    return { known: true, id, season: part.length ? season : 0, list: part.length ? part : show, other: part.length ? show.filter(s => !part.some(p => p.name === s.name)).map(s => s.name) : [], link: /^https:\/\/www\.themoviedb\.org\//.test(link) ? link : 'https://www.themoviedb.org' + base + '/watch?locale=' + country };
   }
   /* Services MyAnimeList's data names for an anime: the season asked for, and the nearest one before it (marked `old`).
      Most links pass through JustWatch, which puts the country they were found for in the address; '' means it does not say. */
