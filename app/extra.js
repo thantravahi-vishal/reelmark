@@ -73,18 +73,22 @@ const langRow = () => ui.dkind === 'anime' ? '' : h`<div class="chips langs" rol
 const showLang = () => { const row = $('.langs'), cur = row && row.querySelector('[aria-pressed=true]'); if (cur) row.scrollLeft = cur.offsetLeft - row.offsetLeft - (row.clientWidth - cur.offsetWidth) / 2; };
 const langName = () => (LANGS.find(l => l[0] === langOn()) || [])[1];
 const langRows = () => (ui.dkind ? [ui.dkind] : ['anime', 'movie', 'tv'].filter(k => k !== 'anime' || langOn() === 'ja')).flatMap(k => [['ott', 'Now on OTT'], ['new', 'New'], ['soon', 'Upcoming'], ['top', 'Best rated']].filter(w => w[0] !== 'ott' || k === 'movie').map(([w, l]) => ({ k, w, id: 'l-' + k + '-' + w, name: l + ' · ' + (k === 'anime' ? 'Anime' : langName() + (k === 'movie' ? ' movies' : ' series')) })));
-const langPage = () => !Api.hasMovies() ? keyCard() : h`${langRows().map(r => h`<section>${row(r.name, r.id, h`<p class="dim">Loading…</p>`, h`<button class="see" data-do="golang" data-k="${r.k}" data-v="${r.w}">See all</button>`)}</section>`)}<p class="dim" id="l-none" hidden>Nothing is listed in this language right now.</p>`;
+const langPage = () => !Api.hasMovies() ? keyCard() : h`${langRows().map(r => rowPart(r, 'discover', 'golang'))}<p class="dim" id="l-none" hidden>Nothing is listed in this language right now.</p>`;
 const fillLang = () => fillRows(langRows(), r => { const q = bestAsk(r.k, 1, { when: r.w, by: 'rating', genre: '', year: '' }, r.w); return cached('best' + JSON.stringify(q), () => Api.browse(q)); }, () => route);
 function rowTile(r, x) {
   if (x.mal) return seasonTile(x); keep(x); const m = owned(x);
   return tile(m || x, r.w === 'ott' ? onNow[watchIn() + x.id] || 'Streaming now' : r.w === 'top' || !x.premiered ? x.year || '' : monthDay(x.premiered + 'T12:00') + (x.premiered.slice(0, 4) !== String(new Date().getFullYear()) ? ', ' + x.premiered.slice(0, 4) : ''), { label: m ? STATUS[m.list] : '' });
 }
 // Fills the rows of a language or genre page. An answer that comes after you chose something else is left out.
+const rowsGot = new Map(), rowKey = (r, where) => JSON.stringify([langOn(), ui.dkind, where, r.id, watchIn()]), rowGot = (r, where) => { const g = rowsGot.get(rowKey(r, where)); return g && g.at > now() - 18e5 ? g.l : null; };
+// The section of one row: what it showed before, or a place for it. A row known to be empty is left out.
+function rowPart(r, where, go) { const l = rowGot(r, where); return l && !l.length ? '' : h`<section>${row(r.name, r.id, l ? l.map(x => rowTile(r, x)) : h`<p class="dim">Loading…</p>`, h`<button class="see" data-do="${go}" data-k="${r.k}" data-v="${r.w}">See all</button>`)}</section>`; }
 async function fillRows(rows, get, where) {
   const key = () => JSON.stringify([langOn(), ui.dkind, where()]), was = key(), live = () => key() === was && !!$('#l-none');
   await Promise.all(rows.map(async r => {
+    const rk = rowKey(r, where()), old = rowGot(r, where()); if (old) { const e = $('#' + r.id); if (e && r.w === 'ott') fillServices(old, [...e.children]); return; }
     try {
-      const l = (await get(r)).filter(x => x.img || DEMO).slice(0, 20), el = live() && $('#' + r.id); if (!el) return;
+      const l = (await get(r)).filter(x => x.img || DEMO).slice(0, 20); rowsGot.set(rk, { at: now(), l }); const el = live() && $('#' + r.id); if (!el) return;
       if (!l.length) return el.closest('section').remove(); // an empty row says nothing useful
       el.innerHTML = h`${l.map(x => rowTile(r, x))}`.s; if (r.w === 'ott') fillServices(l, [...el.children]);
     } catch (e) { const el = live() && $('#' + r.id); if (el) el.innerHTML = h`<p class="dim">${e.message}</p>`.s; }
@@ -95,22 +99,22 @@ async function fillRows(rows, get, where) {
 const GENRE = { Action: [1, 28, 10759], Adventure: [2, 12, 10759], Comedy: [4, 35, 35], Romance: [22, 10749, 0], Thriller: [41, 53, 0], Horror: [14, 27, 0], Fantasy: [10, 14, 10765], 'Sci-Fi': [24, 878, 10765], Drama: [8, 18, 18], Crime: [0, 80, 80], Mystery: [7, 9648, 9648], Isekai: [62, 0, 0], Supernatural: [37, 0, 0], 'Slice of Life': [36, 0, 0], Sports: [30, 0, 0], School: [23, 0, 0], Psychological: [40, 0, 0], 'Martial Arts': [17, 0, 0], Mecha: [18, 0, 0], Family: [0, 10751, 10751], Animation: [0, 16, 16], History: [13, 36, 0], War: [0, 10752, 10768], Music: [19, 10402, 0], Documentary: [0, 99, 99], Reality: [0, 0, 10764], Western: [0, 37, 37] };
 const KIND3 = ['anime', 'movie', 'tv'], genreId = (g, k) => (GENRE[g] || [])[KIND3.indexOf(k)] || 0, genreOn = () => GENRE[ui.genre] ? ui.genre : 'Action';
 const genreKinds = () => (ui.dkind ? [ui.dkind] : KIND3).filter(k => k !== 'anime' || ui.dkind || !langOn() || langOn() === 'ja');
-const genreBox = () => h`<div class="head first"><h2>Genres</h2></div><div class="genres">${Object.keys(GENRE).filter(g => genreKinds().some(k => genreId(g, k))).map(g => h`<button data-do="opengenre" data-v="${g}">${g}</button>`)}</div>`;
+const genreBox = () => h`<div class="head first"><h2>Genres</h2></div><div class="genres" id="genres">${Object.keys(GENRE).filter(g => genreKinds().some(k => genreId(g, k))).map(g => h`<button data-do="opengenre" data-v="${g}">${g}</button>`)}</div>`;
 const genreRows = () => genreKinds().filter(k => genreId(genreOn(), k)).flatMap(k => [['ott', 'Now on OTT'], ['new', k === 'anime' ? 'Airing now' : 'New'], ['soon', 'Upcoming'], ['top', 'Best rated']].filter(w => w[0] !== 'ott' || k === 'movie').map(([w, l]) => ({ k, w, id: 'l-' + k + '-' + w, name: l + ' · ' + [k !== 'anime' && langName(), k === 'anime' ? 'Anime' : langName() ? k === 'movie' ? 'movies' : 'series' : k === 'movie' ? 'Movies' : 'Series'].filter(Boolean).join(' ') })));
 function genreGet(r, page) {
   const id = genreId(genreOn(), r.k); if (r.k === 'anime') return cached(['genre', id, r.w, page].join(), () => Api.animeGenre(id, r.w, page));
   const q = { ...bestAsk(r.k, page, { when: r.w, by: 'rating', genre: '', year: '' }, r.w), gid: id }; if (r.w === 'new') q.from = localDay(now() - 120 * DAY); return cached('best' + JSON.stringify(q), () => Api.browse(q));
 }
-const viewGenre = () => { const l = genreRows(); setTimeout(() => { showLang(); fillGenre(); }); return h`<div class="seg kinds">${[['', 'All'], ...Object.entries(KINDS)].map(([v, n]) => h`<button data-do="dkind" data-v="${v}" aria-pressed="${String(v === ui.dkind)}">${n}</button>`)}</div>${langRow()}${l.map(r => h`<section>${row(r.name, r.id, h`<p class="dim">Loading…</p>`, h`<button class="see" data-do="genreall" data-k="${r.k}" data-v="${r.w}">See all</button>`)}</section>`)}${l.length ? '' : h`<div class="empty"><h3>No separate list</h3><p>${ui.dkind === 'tv' ? 'Series' : ui.dkind === 'movie' ? 'Movies' : 'Anime'} are not sorted under ${genreOn()}. Choose All to see the rest.</p></div>`}<p class="dim" id="l-none" hidden>Nothing is listed for this choice right now.</p>`; };
+const viewGenre = () => { const l = genreRows(); setTimeout(() => { showLang(); fillGenre(); }); return h`<div class="seg kinds">${[['', 'All'], ...Object.entries(KINDS)].map(([v, n]) => h`<button data-do="dkind" data-v="${v}" aria-pressed="${String(v === ui.dkind)}">${n}</button>`)}</div>${langRow()}${l.map(r => rowPart(r, 'genre,' + genreOn(), 'genreall'))}${l.length ? '' : h`<div class="empty"><h3>No separate list</h3><p>${ui.dkind === 'tv' ? 'Series' : ui.dkind === 'movie' ? 'Movies' : 'Anime'} are not sorted under ${genreOn()}. Choose All to see the rest.</p></div>`}<p class="dim" id="l-none" hidden>Nothing is listed for this choice right now.</p>`; };
 const fillGenre = () => fillRows(genreRows(), r => genreGet(r, 1), () => [route, genreOn()].join());
 /* One row of a genre, in full. */
 const genreRow = () => genreRows().find(r => ui.gall && r.k === ui.gall.k && r.w === ui.gall.w) || genreRows()[0];
-const viewGenreAll = () => { ui.gpage = 1; setTimeout(fillGenreAll); return h`<h2>${(genreRow() || {}).name || ''}</h2><div id="gall" class="grid"><p class="dim">Loading…</p></div><p class="morebtn"><button class="btn soft" data-do="moregenre" hidden>Show more</button></p>`; };
+const viewGenreAll = () => { const k = keptFor('genreall', gallKey()), r = genreRow(); ui.gpage = k ? k.page : 1; setTimeout(() => k ? r.w === 'ott' && $('#gall') && fillServices(k.list, [...$('#gall').children]) : fillGenreAll()); return h`<h2>${(r || {}).name || ''}</h2><div id="gall" class="grid">${k ? k.list.map(x => rowTile(r, x)) : h`<p class="dim">Loading…</p>`}</div>${moreBtn('moregenre', k && k.more)}`; };
 async function fillGenreAll(add) {
   const r = genreRow(), el = $('#gall'), more = $('[data-do=moregenre]'); if (!r || !el) return;
   try {
     const got = await genreGet(r, ui.gpage), l = got.filter(x => x.img || DEMO); if (!el.isConnected) return; const html = h`${l.map(x => rowTile(r, x))}`.s, n = add ? el.children.length : 0;
-    if (add) el.insertAdjacentHTML('beforeend', html); else el.innerHTML = html || '<p class="dim">Nothing is listed for this choice.</p>'; more.hidden = !got.more; if (r.w === 'ott') fillServices(l, [...el.children].slice(n));
+    if (add) el.insertAdjacentHTML('beforeend', html); else el.innerHTML = html || '<p class="dim">Nothing is listed for this choice.</p>'; more.hidden = !got.more; if (l.length) kept.genreall = { key: gallKey(), at: now(), page: ui.gpage, more: got.more, list: add && kept.genreall ? kept.genreall.list.concat(l) : l }; if (r.w === 'ott') fillServices(l, [...el.children].slice(n));
   } catch (e) { if (!el.isConnected) return; if (add) { ui.gpage--; toast(e.message); } else el.innerHTML = h`<p class="dim">${e.message}</p>`.s; }
 }
 /* Which service each film is on, filled in under the poster as the answers come. */
@@ -129,15 +133,19 @@ function bestTile(x) {
 function bestChosen() { const b = best(); return [b.genre, b.when === 'top' && b.year, b.when === 'top' && b.by === 'popular' && 'Most watched'].filter(Boolean); }
 const bestLine = () => { const on = bestChosen(); return h`<div class="bline"><div class="seg">${WHEN.filter(w => w[0] !== 'ott' || ui.dkind !== 'tv').map(([v, l]) => h`<button data-do="bestwhen" data-v="${v}" aria-pressed="${v === bestWhen()}">${l}</button>`)}</div><button class="tool filt" data-do="bestfilter" aria-label="Filter" aria-pressed="${on.length > 0}">${icon('filter')}</button></div>${on.length ? h`<p class="chosen">${on.join(' · ')} <button class="inl" data-do="bestclear">Clear</button></p>` : ''}`; };
 const bestBox = () => h`<div class="head"><h2>Best and new</h2><button class="see" data-do="gobest">See all</button></div><div id="bline">${bestLine()}</div><div id="best" class="shelf"><p class="dim">Loading…</p></div>`;
-const viewBest = () => { best().page = 1; setTimeout(fillBest); return h`<div id="langs">${langRow()}</div><div id="bline">${bestLine()}</div><div id="best" class="grid"><p class="dim">Loading…</p></div><p class="morebtn"><button class="btn soft" data-do="morebest" hidden>Show more</button></p>`; };
+/* What is on the See all pages, kept while you look at a title and come back, or mark one: every page you loaded, and your place. Opening the page anew starts over. */
+const kept = {}, bestKey = () => JSON.stringify([{ ...best(), page: 0 }, ui.dkind, watchIn()]), gallKey = () => JSON.stringify([genreOn(), ui.gall, ui.dkind, langOn(), watchIn()]);
+const keptFor = (x, key) => kept[x] && kept[x].key === key && kept[x].at > now() - 18e5 ? kept[x] : null, startOver = x => { delete kept[x]; delete scrolls[x]; delete slides[x]; };
+const moreBtn = (go, more) => h`<p class="morebtn"><button class="btn soft" data-do="${go}" ${raw(more ? '' : 'hidden')}>Show more</button></p>`;
+const viewBest = () => { const k = keptFor('best', bestKey()); best().page = k ? k.page : 1; setTimeout(() => k ? bestWhen() === 'ott' && $('#best') && fillServices(k.list, [...$('#best').children]) : fillBest()); return h`<div id="langs">${langRow()}</div><div id="bline">${bestLine()}</div><div id="best" class="grid">${k ? k.list.map(bestTile) : h`<p class="dim">Loading…</p>`}</div>${moreBtn('morebest', k && k.more)}`; };
 async function fillBest(add) {
   const el = $('#best'), key = () => JSON.stringify([best(), ui.dkind, route]), was = key(); if (!el) return; const shelf = el.className === 'shelf', more = $('[data-do=morebest]');
   try {
     const r = await bestList(best().page); if (key() !== was || !$('#best')) return; const l = shelf ? ui.dkind ? r.list.slice(0, 20) : r.lists.flatMap(l => l.filter(x => x.img || DEMO).slice(0, 8)) : r.list, html = h`${l.map(bestTile)}`.s;
-    if (add) $('#best').insertAdjacentHTML('beforeend', html); else $('#best').innerHTML = html || '<p class="dim">Nothing is listed for this choice.</p>'; if (more) more.hidden = !r.more; if (bestWhen() === 'ott' && l.length) fillServices(l, [...$('#best').children].slice(add ? $('#best').children.length - l.length : 0));
+    if (add) $('#best').insertAdjacentHTML('beforeend', html); else $('#best').innerHTML = html || '<p class="dim">Nothing is listed for this choice.</p>'; if (more) more.hidden = !r.more; if (!shelf && l.length) kept.best = { key: bestKey(), at: now(), page: best().page, more: r.more, list: add && kept.best ? kept.best.list.concat(l) : l }; if (bestWhen() === 'ott' && l.length) fillServices(l, [...$('#best').children].slice(add ? $('#best').children.length - l.length : 0));
   } catch (e) { if (key() !== was || !$('#best')) return; if (add) { best().page--; toast(e.message); } else $('#best').innerHTML = e.needKey ? '<p class="dim">This needs your free TMDB key. <a href="#setup">Add it in Setup</a>.</p>' : h`<p class="dim">${e.message}</p>`.s; }
 }
-function bestAgain() { best().page = 1; if ($('#langs')) { $('#langs').innerHTML = put(langRow()); showLang(); } $('#bline').innerHTML = put(bestLine()); const e = $('#best'); e.scrollLeft = 0; e.innerHTML = '<p class="dim">Loading…</p>'; const m = $('[data-do=morebest]'); if (m) m.hidden = true; fillBest(); }
+function bestAgain() { delete kept.best; best().page = 1; if ($('#langs')) { $('#langs').innerHTML = put(langRow()); showLang(); } $('#bline').innerHTML = put(bestLine()); const e = $('#best'); e.scrollLeft = 0; e.innerHTML = '<p class="dim">Loading…</p>'; const m = $('[data-do=morebest]'); if (m) m.hidden = true; fillBest(); }
 function bestSheet() {
   const b = best(), y = new Date().getFullYear(), set = (k, name, opts, cur) => h`<h4>${name}</h4><div class="wrapc">${opts.map(([v, l]) => h`<button class="chip" data-do="bestset" data-k="${k}" data-v="${v}" aria-pressed="${String(v) === String(cur)}">${l}</button>`)}</div>`, at = $('#dlg').open ? $('#dlg').scrollTop : 0;
   dialog(h`<div class="split"><h2>Filter</h2><button class="btn" data-do="close">Done</button></div>${route === 'best' ? set('kind', 'Show', [['', 'All'], ...Object.entries(KINDS)], ui.dkind) : ''}${b.when === 'top' ? h`${set('by', 'Order', [['rating', 'Best rated'], ['popular', 'Most watched']], b.by)}<h4>Year</h4>${select('b-year', [['', 'Any year'], ...Array.from({ length: y - 1949 }, (_, i) => [y - i, y - i])], b.year, 'data-byear="1"')}` : ''}${set('genre', 'Genre', [['', 'Any'], ...Api.genres.map(g => [g, g])], b.genre)}`); $('#dlg').scrollTop = at;
@@ -238,11 +246,11 @@ Object.assign(DO, {
   zoomby(d) { zoomTo(Math.round(Look.get().zoom * 100) + d.v * 5); }, look(d) { const n = +d.v; Look.set(d.k, d.k === 'size' || d.k === 'zoom' ? n : d.v); render(); if (d.k === 'move') Look.enter($('#view')); }, lookreset() { Look.reset(); render(); toast('Back to the original look'); },
   bestwhen(d) { best().when = d.v; bestAgain(); }, bestfilter() { bestSheet(); }, bestclear() { Object.assign(best(), { genre: '', year: '', by: 'rating' }); bestAgain(); },
   bestset(d) { if (d.k === 'kind') ui.dkind = d.v; else best()[d.k] = d.v; bestAgain(); bestSheet(); },
-  picklang(d) { best().lang = d.v; local.bestLang = d.v; saveLocal(); if (route === 'best') bestAgain(); else render(); },
-  opengenre(d) { ui.genre = d.v; nameGenre(); location.hash = '#genre'; }, genreall(d) { ui.gall = { k: d.k, w: d.v }; location.hash = '#genreall'; },
+  picklang(d) { best().lang = d.v; local.bestLang = d.v; saveLocal(); if (route === 'best') bestAgain(); else { ui.anew = true; render(); } },
+  opengenre(d) { ui.genre = d.v; nameGenre(); startOver('genre'); location.hash = '#genre'; }, genreall(d) { startOver('genreall'); ui.gall = { k: d.k, w: d.v }; location.hash = '#genreall'; },
   async moregenre(d, el) { el.disabled = true; ui.gpage++; await fillGenreAll(true); el.disabled = false; },
-  golang(d) { ui.dkind = d.k; Object.assign(best(), { when: d.v, by: 'rating', genre: '', year: '' }); location.hash = '#best'; },
-  gobest(d) { if (d.v) Object.assign(best(), { when: d.v, by: 'popular', year: new Date().getFullYear() }); location.hash = '#best'; }, async morebest(d, el) { el.disabled = true; best().page++; await fillBest(true); el.disabled = false; },
+  golang(d) { ui.dkind = d.k; Object.assign(best(), { when: d.v, by: 'rating', genre: '', year: '' }); startOver('best'); location.hash = '#best'; },
+  gobest(d) { if (d.v) Object.assign(best(), { when: d.v, by: 'popular', year: new Date().getFullYear() }); startOver('best'); location.hash = '#best'; }, async morebest(d, el) { el.disabled = true; best().page++; await fillBest(true); el.disabled = false; },
   another() { ui.tn.n++; render(); }, perday(d) { ui.perDay = d.v; const p = $('#plan'); if (p) p.outerHTML = put(planBox(item(p.dataset))); },
   vote(d) { sendVote(d.v === '1'); }, unvote() { if (!lastVote) return; const id = lastVote; lastVote = null; voted.delete(id); votes.push({ id, v: null }); render(); openRoom(); },
   async twadd(d, el) { el.disabled = true; const i = mine(d.id) || await Api.get(d.id); if (i.list) return el.remove(); change(i, T(i) + ' is in Plan to watch', x => { x.list = 'plan'; }); el.remove(); },

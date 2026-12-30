@@ -206,7 +206,7 @@ const seasonNow = () => { const l = animeSeasons(now()); return l.find(x => x.ke
 function seasonRow() {
   const cur = seasonNow();
   return h`<div class="head first"><h2 id="s-name">${cur.label} anime</h2><button class="see" id="s-all" data-do="seasonall">${ui.seasonAll ? 'Show less' : 'See all'}</button></div>
-  <div class="chips">${animeSeasons(now()).map((x, i) => h`<button class="chip" data-do="pickseason" data-v="${x.key}" aria-pressed="${String(x.key === cur.key)}">${x.label}${i < 2 ? h`<i class="when">${i ? 'Next' : 'Airing now'}</i>` : ''}</button>`)}</div><div id="season" class="${ui.seasonAll ? 'grid' : 'shelf'}"><p class="dim">Loading…</p></div>`;
+  <div class="chips" id="s-chips">${animeSeasons(now()).map((x, i) => h`<button class="chip" data-do="pickseason" data-v="${x.key}" aria-pressed="${String(x.key === cur.key)}">${x.label}${i < 2 ? h`<i class="when">${i ? 'Next' : 'Airing now'}</i>` : ''}</button>`)}</div><div id="season" class="${ui.seasonAll ? 'grid' : 'shelf'}"><p class="dim">Loading…</p></div>`;
 }
 const seasonOwned = x => { const names = [x.title, ...Object.values(x.titles)].filter(Boolean).map(t => plainTitle(seasonOf(t).base)); return Object.values(S.items).find(i => i.list && isMovie(i) === isMovie(x) && Object.values(i.mal || {}).includes(x.mal)) || Object.values(S.items).find(i => i.list && isMovie(i) === isMovie(x) && (i.kind === 'anime' || isMovie(i)) && [i.title, ...Object.values(i.titles || {})].some(t => t && names.includes(plainTitle(seasonOf(t).base)))); };
 let seasonList = {};
@@ -583,7 +583,17 @@ if (SWITCH) {
   fresh.add(document.body); due = requestAnimationFrame(look); new MutationObserver(l => { l.forEach(r => { if (r.target.matches(FEEL)) fresh.add(r.target); r.addedNodes.forEach(n => { if (n.nodeType === 1 && n.className !== 'hx') fresh.add(n); }); }); if (!due && fresh.size) due = requestAnimationFrame(look); }).observe(document.body, { childList: true, subtree: true });
   ['click', 'input', 'change'].forEach(n => addEventListener(n, e => { if (e.target.matches && e.target.matches('.hx input')) e.stopImmediatePropagation(); }, true)); // the switch's own events mean nothing to the app
 }
-let route = '', trail = 0; const scrolls = {};
+let route = '', trail = 0; const scrolls = {}, slides = {};
+/* Your place. A page is drawn anew each time, and many of its rows fill in later, so where you were (down the page and along each row) is put back
+   bit by bit as they fill. It ends once everything is there, when you touch the page, or after some seconds. */
+const SLIDES = '.shelf[id], #genres, #s-chips'; let want = null;
+function keepPlace() {
+  if (!want) return; if (now() > want.until || want.route !== route) { want = null; return; }
+  document.querySelectorAll(SLIDES).forEach(e => { const x = want.x[e.id]; if (!x) return; e.scrollLeft = x; if (Math.abs(e.scrollLeft - x) < 2) want.x = { ...want.x, [e.id]: 0 }; }); // back in place, so it is yours again
+  if (want.y) { scrollTo(0, want.y); if (Math.abs(scrollY - want.y) < 2) want.y = 0; }
+}
+new MutationObserver(keepPlace).observe($('#view'), { childList: true, subtree: true });
+['touchstart', 'wheel', 'mousedown', 'keydown'].forEach(n => addEventListener(n, () => { want = null; }, { passive: true, capture: true }));
 /* A new page shows at once with what fits on the screen. The rest of each long row and list follows, one row for each frame, so a tap is never kept waiting. */
 function later(page, tall) {
   const rest = []; page.querySelectorAll(tall ? '.shelf, .grid, .stack' : '.shelf').forEach((box, i) => {
@@ -593,15 +603,16 @@ function later(page, tall) {
   const step = () => { const x = rest.shift(); if (!x) return; if (x[0].isConnected && x[0].lastChild === x[1]) x[0].append(x[2]); if (rest.length) requestAnimationFrame(step); }; // a row that was drawn again meanwhile is complete already
   if (rest.length) requestAnimationFrame(() => setTimeout(step));
 }
+const BACK = x => [...TABS, ...TOPS.flat(), ['best'], ['genre'], ['genreall']].some(t => t[0] === x); // the pages that remember your place
 function render() {
   if (gated() && location.hash !== '#login') history.replaceState(null, '', '#login');
-  const x = location.hash.slice(1) || 'home', same = x === route; if (!same) { scrolls[route] = scrollY; Object.assign(ui, { shown: 60, edit: false, moreUp: '', season: null, allEps: '', about: '' }); ui.picked.clear(); route = x; }
+  const x = location.hash.slice(1) || 'home', same = x === route, from = route; if (!same) { scrolls[route] = scrollY; Object.assign(ui, { shown: 60, edit: false, moreUp: '', season: null, allEps: '', about: '' }); ui.picked.clear(); route = x; }
   const y = scrollY, id = x.slice(2), sub = /^[tl]-/.test(x), v = VIEWS[x] || VIEWS.home, l = x[0] === 'l' && sub ? S.lists[id] : null, open = same && document.querySelector('details[open]') ? [...document.querySelectorAll('details')].map(d => d.open) : null;
-  const tops = sub ? null : TOPS.find(g => g.some(t => t[0] === x)) || (VIEWS[x] ? null : TOPS[0]), slid = {}; document.querySelectorAll('.shelf[id]').forEach(e => { slid[e.id] = e.scrollLeft; });
+  const tops = sub ? null : TOPS.find(g => g.some(t => t[0] === x)) || (VIEWS[x] ? null : TOPS[0]), slid = {}; document.querySelectorAll(SLIDES).forEach(e => { slid[e.id] = want && want.route === from && want.x[e.id] || e.scrollLeft; }); if (from) slides[from] = ui.anew ? {} : slid;
   const heatX = $('#heat') ? $('#heat').scrollLeft : 1e4;
   document.body.classList.toggle('gate', x === 'login'); paintNav(x, sub); // measured before the page changes, or the phone has to lay everything out twice
   $('#bar').innerHTML = h`<div>${sub || v[2] && !tops ? h`<button data-do="back" data-up="${sub && x[0] === 'l' ? 'mylists' : v[2] || 'home'}" aria-label="Back">${icon('back')}</button>` : ''}${!sub && v[1] === 'Reelmark' ? h`<h1 class="name"><b>Reel</b><span>mark</span></h1>` : h`<h1>${sub ? (x[0] === 't' ? '' : l ? l.name : 'Favourites') : v[1]}</h1>`}${DEMO && !sub ? h`<span class="try">Preview with made-up titles</span>` : ''}${canRefresh() && !sub ? h`<button id="refresh" class="${syncing ? 'spin' : ''}" data-do="refresh" aria-label="Refresh">${icon('again')}</button>` : ''}${tops || x === 'discover' ? h`<a href="#you" aria-label="You, stats and setup">${icon('you')}</a>` : ''}</div>${tops ? h`<nav class="tops" aria-label="Your library">${tops.map(([k, n]) => h`<a href="#${k}" ${raw(k === x ? 'aria-current="page"' : '')}>${n}</a>`)}</nav>` : ''}`.s;
-  const to = same ? y : sub ? 0 : [...TABS, ...TOPS.flat()].some(t => t[0] === x) ? scrolls[x] || 0 : 0, page = document.createElement('template');
+  const to = same ? y : BACK(x) ? scrolls[x] || 0 : 0, page = document.createElement('template');
   page.innerHTML = (sub ? (x[0] === 't' ? viewTitle(id) : viewList(id)) : v[0]()).s; if (!same) later(page.content, !to); $('#view').replaceChildren(page.content);
   document.body.classList.toggle('art', !!$('.hero1')); if (x === 'setup' && local.me && local.me.owner && !DEMO) loadPeople();
   document.body.classList.toggle('stage', x === 'discover'); if (!same) document.body.classList.remove('down');
@@ -610,7 +621,7 @@ function render() {
   const row = $('#seasons'), cur = row && row.querySelector('[aria-pressed=true]'); if (cur) row.scrollLeft = cur.offsetLeft - row.offsetLeft - (row.clientWidth - cur.offsetWidth) / 2;
   if (!same) Look.enter($('#view'));
   scrollTo(0, to);
-  if (same) document.querySelectorAll('.shelf[id]').forEach(e => { if (slid[e.id]) e.scrollLeft = slid[e.id]; });
+  want = { route: x, x: (same || BACK(x)) && slides[x] || {}, y: same ? 0 : to, until: now() + 6e3 }; keepPlace(); ui.anew = false;
   if ($('#pick-anime')) loadPicks();
   if (x === 'search' && ui.find) runSearch();
   if (x === 'best') showLang();
@@ -836,7 +847,7 @@ const DO = {
     finally { el.disabled = false; }
   },
   fab() { if (document.body.classList.contains('far')) return scrollTo({ top: 0, behavior: 'smooth' }); if (route !== 'search') { location.hash = '#search'; render(); } $('#q').focus(); },
-  dkind(d) { ui.dkind = d.v; render(); },
+  dkind(d) { ui.dkind = d.v; ui.anew = true; render(); },
   golist(d) { ui.kind = d.kind; ui.status = d.v; location.hash = '#lists'; },
 
 
