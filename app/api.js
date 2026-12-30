@@ -201,7 +201,7 @@ const RealApi = (() => {
   }
   // f: {kind, genre, year, sort: 'popular'|'rating'|'new', from, to, page}
   async function browse(f) {
-    const movie = f.kind === 'movie', d = movie ? 'primary_release_date' : 'first_air_date', g = Object.keys(GENRES).filter(k => GENRES[k] === f.genre && (movie ? k < 10759 || k === '10770' : true));
+    const movie = f.kind === 'movie', d = movie ? 'primary_release_date' : 'first_air_date', g = f.gid ? [String(f.gid)] : Object.keys(GENRES).filter(k => GENRES[k] === f.genre && (movie ? k < 10759 || k === '10770' : true));
     const q = { page: f.page || 1, sort_by: { rating: 'vote_average.desc', new: d + '.desc' }[f.sort] || 'popularity.desc', 'vote_count.gte': f.votes || (f.sort === 'rating' ? 100 : f.sort === 'new' ? 3 : 0) }; if (!movie) q.without_genres = '10763,10767'; // no news or talk shows
     if (f.kind === 'anime' || f.anime) { q.with_original_language = 'ja'; q.with_genres = '16' + (g.length && f.genre !== 'Animation' ? ',' + (g.find(x => x >= 10759) || g[0]) : ''); }
     else if (g.length) q.with_genres = g.join('|');
@@ -220,7 +220,12 @@ const RealApi = (() => {
   }
   // Films from the last four months that a subscription in your country has now.
   const ott = async c => (await td('/discover/movie', { watch_region: c, with_watch_monetization_types: 'flatrate', sort_by: 'popularity.desc', 'primary_release_date.gte': localDay(Date.now() - 120 * 864e5), 'primary_release_date.lte': localDay(Date.now()) })).results.map(fromMovie);
-  const malItem = a => { const from = (a.aired && a.aired.from || '').slice(0, 10); return { id: 'ma' + a.mal_id, mal: a.mal_id, kind: a.type === 'Movie' ? 'movie' : 'anime', title: a.title_english || a.title, titles: { en: a.title_english || a.title, romaji: a.title, ja: a.title_japanese || '' }, other: a.title_synonyms || [], year: a.year || +from.slice(0, 4) || 0, premiered: from, waiting: a.status === 'Not yet aired', siteRating: a.score || 0, ids: {}, genres: [], img: a.images && a.images.jpg ? a.images.jpg.large_image_url || a.images.jpg.image_url : '' }; };
+  const malItem = a => { const from = ((a.aired && a.aired.from || '').match(/^\d{4}-\d\d-\d\d/) || [''])[0]; return { id: 'ma' + a.mal_id, mal: a.mal_id, kind: a.type === 'Movie' ? 'movie' : 'anime', title: a.title_english || a.title, titles: { en: a.title_english || a.title, romaji: a.title, ja: a.title_japanese || '' }, other: a.title_synonyms || [], year: a.year || parseInt(a.aired && a.aired.from) || 0, premiered: from, waiting: a.status === 'Not yet aired', siteRating: a.score || 0, ids: {}, genres: [], img: a.images && a.images.jpg ? a.images.jpg.large_image_url || a.images.jpg.image_url : '' }; };
+  // Anime of one genre from MyAnimeList, which has many more of them than TMDB. w: 'new' is on air now, 'soon' is announced, 'top' is best rated.
+  async function animeGenre(id, w, page) {
+    const r = await jk('/anime?sfw=true&limit=25&genres=' + id + { new: '&status=airing&order_by=members', soon: '&status=upcoming&order_by=members', top: '&order_by=score' }[w] + '&sort=desc&page=' + (page || 1)); if (!r) return [];
+    return Object.assign(r.data.filter(a => !['Music', 'PV', 'CM'].includes(a.type)).map(malItem), { more: !!(r.pagination && r.pagination.has_next_page) });
+  }
   // One anime season from MyAnimeList, new seasons of older shows included, most followed first.
   async function season(year, name, page, quiet) {
     const r = await (quiet ? jkQuiet : jk)('/seasons/' + year + '/' + name + '?sfw=true&page=' + (page || 1)); if (!r) return { list: [], more: false };
@@ -257,7 +262,7 @@ const RealApi = (() => {
   // Which season of which show each anime entry is. Read only while importing from Simkl; about 3.5 MB.
   const animeMap = async () => { const r = await fetch('https://raw.githubusercontent.com/Anime-Lists/anime-lists/master/anime-list-master.xml'); if (!r.ok) throw new Error('The anime season list did not answer.'); return r.text(); };
   const checkKey = async () => { await td('/configuration'); return true; };
-  return { get, search, find, fromUrl, animeTitles, recs, browse, today, theatres, ott, trending, season, seasonAlt, ask, watch, streams, more, score, episodes, story, animeMap, checkKey, hasMovies: () => !!key(), genres: [...new Set(Object.values(GENRES))].sort() };
+  return { get, search, find, fromUrl, animeTitles, recs, browse, animeGenre, today, theatres, ott, trending, season, seasonAlt, ask, watch, streams, more, score, episodes, story, animeMap, checkKey, hasMovies: () => !!key(), genres: [...new Set(Object.values(GENRES))].sort() };
 })();
 
 if (typeof module !== 'undefined') module.exports = { RealApi, joinFound, nameScore };

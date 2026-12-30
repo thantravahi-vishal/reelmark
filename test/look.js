@@ -1,6 +1,6 @@
 /* Appearance: each choice shows at once, is kept, and no page gets wider than the screen or hard to read. Run after build.sh. */
 const { chromium, devices } = require('playwright'), fs = require('fs'), path = require('path');
-const ok = (n, c) => { if (!c) throw new Error(n); console.log('ok   ', n); }, PAGES = ['home', 'next', 'calendar', 'discover', 'lists', 'mylists', 'you', 'look', 'review', 'friends', 'setup', 'tonight', 'services', 'best', 'title'];
+const ok = (n, c) => { if (!c) throw new Error(n); console.log('ok   ', n); }, PAGES = ['home', 'next', 'calendar', 'discover', 'lists', 'mylists', 'you', 'look', 'review', 'friends', 'setup', 'tonight', 'services', 'best', 'genre', 'genreall', 'title'];
 (async () => {
   const b = await chromium.launch(), site = 'file://' + path.resolve(__dirname, '../dist/preview/index.html'), errors = [];
   const c = await b.newContext({ ...devices['iPhone 13'], deviceScaleFactor: 1, serviceWorkers: 'block' }), p = await c.newPage(); p.on('pageerror', e => errors.push(e.message)); await p.route(/^https?:/, r => r.abort());

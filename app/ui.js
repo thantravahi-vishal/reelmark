@@ -188,6 +188,7 @@ function viewDiscover() {
   const k = ui.dkind, on = x => !k || k === x;
   return h`<div id="aura" aria-hidden="true"></div><div class="seg kinds">${[['', 'All'], ...Object.entries(KINDS)].map(([v, l]) => h`<button data-do="dkind" data-v="${v}" aria-pressed="${String(v === k)}">${l}</button>`)}</div>
   ${langRow()}<div id="hero"><div class="slides"><div class="slide"></div></div></div>
+  ${genreBox()}
   ${langOn() ? langPage() : h`${on('anime') ? seasonRow() : ''}
   ${PICKS.filter(x => on(x[0])).map(([k, name]) => row(name + ' for you', 'pick-' + k, pickCards(k)))}
   ${bestBox()}
@@ -210,7 +211,7 @@ function seasonRow() {
 const seasonOwned = x => { const names = [x.title, ...Object.values(x.titles)].filter(Boolean).map(t => plainTitle(seasonOf(t).base)); return Object.values(S.items).find(i => i.list && isMovie(i) === isMovie(x) && Object.values(i.mal || {}).includes(x.mal)) || Object.values(S.items).find(i => i.list && isMovie(i) === isMovie(x) && (i.kind === 'anime' || isMovie(i)) && [i.title, ...Object.values(i.titles || {})].some(t => t && names.includes(plainTitle(seasonOf(t).base)))); };
 let seasonList = {};
 function seasonTile(x, alias) {
-  seasonList[x.id] = x; const m = seasonOwned(x), soon = x.waiting || x.premiered > localDay(now()), note = typeof alias === 'string' ? alias : soon && x.premiered ? monthDay(x.premiered + 'T12:00') : x.year;
+  seasonList[x.id] = x; const m = seasonOwned(x), soon = x.waiting || x.premiered > localDay(now()), note = typeof alias === 'string' ? alias : soon && x.premiered ? monthDay(x.premiered + 'T12:00') : x.year || '';
   const inside = h`<span class="pw">${poster(x)}${m || soon ? h`<span class="tag">${m ? STATUS[m.list] : 'Coming soon'}</span>` : ''}${x.siteRating ? h`<span class="ov"><span><i class="star">★</i> ${x.siteRating.toFixed(1)}</span></span>` : ''}</span><b>${T(x)}</b><small>${note}</small>`;
   return m ? h`<a class="pc" href="#t-${m.id}">${inside}</a>` : h`<button class="pc" data-do="openseason" data-id="${x.id}">${inside}</button>`;
 }
