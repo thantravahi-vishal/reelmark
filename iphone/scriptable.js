@@ -1,4 +1,4 @@
-// Reelmark for the Scriptable app. Keep this script to yourself: the line below opens your Reelmark library.
+// __HEAD__
 const ACCOUNT = __ACCOUNT__;
 /* Opens Crunchyroll, Netflix or Prime Video in a hidden page of its own, reads your watch history there, and marks what is new in Reelmark.
    The first time it shows the login page. Your password goes only to that page; this script never sees it. */
@@ -8,12 +8,25 @@ const asked = JSON.stringify([args.shortcutParameter, args.plainTexts, Script.na
 // A shortcut's text says what to read, or the script's own name does: a copy named Reelmark Netflix reads Netflix.
 let names = Object.keys(SITES).filter(n => asked.includes(n.toLowerCase())); const said = [], beats = []; const MINE = 'reelmark Netflix profile', PRIME = 'reelmark since Prime'; let name, KEY, bad = false, shown = false, old = false; const extra = []; // both can be asked for in one run
 
+/* The downloaded file has no login in it. The first run asks for a code from Reelmark, and the login it brings stays in this iPhone's Keychain,
+   where every copy of the script finds it. So the file itself can be given to anyone. */
+const LOGIN = 'reelmark login', shared = !ACCOUNT.k; if (shared && Keychain.contains(LOGIN)) ACCOUNT.k = Keychain.get(LOGIN);
+const forget = () => { ACCOUNT.k = ''; if (Keychain.contains(LOGIN)) Keychain.remove(LOGIN); };
+async function connect() {
+  if (!inApp) { await tell('Reelmark needs a code', 'Open Scriptable and run Reelmark there once.'); return false; }
+  for (let why = ''; ;) {
+    const a = new Alert(); a.title = 'Connect to Reelmark'; a.message = (why ? why + '\n\n' : '') + 'Open Reelmark and log in. In Setup, under Watch history, tap Get a code. Then type the code here.'; a.addTextField('Code', ''); a.addAction('Connect'); a.addCancelAction('Cancel'); if (await a.presentAlert() < 0) return false;
+    const r = new Request(ACCOUNT.url); r.method = 'POST'; r.timeoutInterval = 20; r.headers = { 'Content-Type': 'text/plain' }; r.body = JSON.stringify({ do: 'pair', code: a.textFieldValue(0) });
+    try { const j = JSON.parse(await r.loadString()); if (j.token) { Keychain.set(LOGIN, j.token); ACCOUNT.k = j.token; return true; } why = j.error || 'That did not work.'; } catch (e) { why = 'Reelmark could not be reached.'; }
+  }
+}
+
 /* The widget: what to watch next, with a button to mark each episode. iPhone gives a widget no way to show a login page, so reading your
    history happens in the app: tap the widget anywhere else for that. */
 const ROWS = 'reelmark next', action = String((args.widgetAction && args.widgetAction.id) || ''), marking = String((args.queryParameters || {}).mark || ''), HERE = URLScheme.forRunningScript(), link = q => HERE + (HERE.includes('?') ? '&' : '?') + q;
 async function rows(tap) { // says what was tapped, and gets the list as it is after that
   const r = new Request(ACCOUNT.url); r.method = 'POST'; r.timeoutInterval = 20; r.headers = { 'Content-Type': 'text/plain' }; r.body = JSON.stringify({ k: ACCOUNT.k, do: 'widget', tap });
-  const j = JSON.parse(await r.loadString()); if (!j.rows) throw new Error(j.error || 'No answer.'); j.at = Date.now(); try { Keychain.set(ROWS, JSON.stringify(j)); } catch (e) { } return j;
+  const j = JSON.parse(await r.loadString()); if (shared && /no longer valid/.test(j.error)) forget(); if (!j.rows) throw new Error(j.error || 'No answer.'); j.at = Date.now(); try { Keychain.set(ROWS, JSON.stringify(j)); } catch (e) { } return j;
 }
 const style = (o, l) => { for (const k in l) try { o[k] = l[k]; } catch (e) { } return o; }, quietly = f => { try { return f(); } catch (e) { return null; } };
 async function widget(tap) {
@@ -24,7 +37,7 @@ async function widget(tap) {
   const button = (on, title, id, gold) => quietly(() => style(on.addButton(title, { id }), { font: Font.boldSystemFont(gold ? 15 : 12), textColor: new Color(gold ? '#1d1407' : '#e6ad5e'), titleColor: new Color(gold ? '#1d1407' : '#e6ad5e'), tintColor: new Color('#e6ad5e'), backgroundColor: new Color(gold ? '#e6ad5e' : '#2a2d30'), cornerRadius: 14 }));
   w.backgroundColor = new Color('#0c1112'); w.url = link('tap=1'); w.refreshAfterDate = new Date(Date.now() + 18e5); quietly(() => w.setPadding(12, 14, 10, 14));
   const time = t => { const d = new DateFormatter(); d.useNoDateStyle(); d.useShortTimeStyle(); return d.string(new Date(t)); };
-  if (!list) { text(w, 'Reelmark', Font.boldSystemFont(16), '#ffffff'); w.addSpacer(6); text(w, last ? last.text : 'Tap to update', Font.systemFont(14), last && last.bad ? '#ff9d85' : '#f3f3f4', 4); return w; } // no list yet, or an older Google script
+  if (!list) { text(w, 'Reelmark', Font.boldSystemFont(16), '#ffffff'); w.addSpacer(6); text(w, shared && !ACCOUNT.k ? 'Tap to connect' : last ? last.text : 'Tap to update', Font.systemFont(14), last && last.bad ? '#ff9d85' : '#f3f3f4', 4); return w; } // no list yet, or an older Google script
   const some = list.rows.slice(0, room), pics = await Promise.all(some.map(x => /^https:/.test(x.img) ? new Request(x.img.replace('/w342/', '/w154/')).loadImage().catch(() => null) : null));
   if (big) { text(w, 'Watch next', Font.boldSystemFont(16), '#e6ad5e'); w.addSpacer(8); }
   if (!some.length) { w.addSpacer(); text(w, 'All caught up', Font.boldSystemFont(16), '#ffffff'); w.addSpacer(); }
@@ -61,6 +74,7 @@ async function stock() {
 const post = body => { const r = new Request(ACCOUNT.url + '?f=scrobble&k=' + encodeURIComponent(ACCOUNT.k)); r.method = 'POST'; r.headers = { 'Content-Type': 'text/plain' }; r.body = JSON.stringify(body); return r.loadString(); };
 async function send(items) {
   let j; try { j = JSON.parse(await post({ items })); } catch (e) { throw new Error('Your library could not be reached. It will try again next time.'); }
+  if (shared && /no longer valid/.test(j.error)) { forget(); throw new Error('Its login has ended. Run Reelmark in Scriptable once more and type a new code.'); }
   if (j.error) throw new Error(/no longer valid/.test(j.error) ? 'Copy the script from Reelmark again, because its login has ended.' : j.error); if (!j.items) { old = true; throw new Error('It read your history, but your Google script is an older version that cannot save it. Open Reelmark, Setup, and follow the steps at the top. Then run this again. Nothing is lost.'); } return j.items;
 }
 // A Netflix account is shared, so only the profile whose history page was open when the page was closed is ever read.
@@ -112,6 +126,7 @@ async function run() {
   else if (!tapped && !shown) console.log('Up to date.'); else await tell('Up to date', 'Nothing new on ' + name + '.');
 }
 if (config.runsInWidget || action) Script.setWidget(await widget(action));
+else if (!ACCOUNT.k && !await connect()) console.log('Not connected.');
 else if (marking) { try { const j = await rows(marking); await tell('Marked as watched', j.undo || ''); } catch (e) { await tell('Not marked', 'Your library could not be reached. Try again.'); } }
 else {
   if (!names.length) names = ['Crunchyroll'].concat(Keychain.contains(MINE) ? ['Netflix'] : [], Keychain.contains(PRIME) ? ['Prime'] : []); // never a question, because an automation has nobody to answer it

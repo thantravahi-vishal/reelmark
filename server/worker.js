@@ -858,7 +858,7 @@ return { DAY, KINDS, xml, NEWEST, answer, applyScrobble, applySweep, currentSeen
    It took over from a Google script. The first time someone opens the app or logs in, this server asks the Google script whether
    the login is right and copies that person's library. After that both are kept in step until the owner switches Google off.
    ============================================================ */
-const VERSION = 12, MAX_PEOPLE = 11, OWNER = 'owner', MIN = 6e4, HOUR = 36e5;
+const VERSION = 13, MAX_PEOPLE = 11, OWNER = 'owner', MIN = 6e4, HOUR = 36e5;
 const GONE = 'This helper link is no longer valid.'; // the app logs a device out when it reads "no longer valid"
 const LATER = 'Google did not answer just now, so nothing was changed. Try again in a few minutes.';
 const WAIT_MAX = 400, WAIT_WARN = 300;
@@ -948,6 +948,15 @@ export class House {
     const id = v.id || 'p' + hex(4), name = this.cleanLogin(b, id); this.set('invites', l.filter(x => x !== v)); this.setPerson(id, { name });
     this.newToken(id); if (v.id) this.setPerson(id, { from: '' }); this.start(id); await this.setPass(id, name, b.pass); return this.opened(id);
   }
+  /* A short code that connects the Scriptable file to an account: typed once, good for 10 minutes. 32^8 possibilities, so it cannot be guessed in that time. */
+  pairCode(id) {
+    const code = Array.from(crypto.getRandomValues(new Uint8Array(8)), x => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[x % 32]).join(''), now = Date.now();
+    this.set('pairs', [...this.get('pairs', []).filter(x => x.until > now && x.id !== id), { code, id, until: now + 10 * MIN }]); return { code: code.slice(0, 4) + '-' + code.slice(4) };
+  }
+  pair(b) {
+    const code = String(b.code || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), l = this.get('pairs', []).filter(x => x.until > Date.now()), v = l.find(x => x.code === code);
+    if (!v || !this.person(v.id)) throw new Error('That code is wrong or too old. Get a new one in Reelmark.'); this.set('pairs', l.filter(x => x !== v)); return { token: this.my(v.id).get('token') || this.newToken(v.id) };
+  }
   ownerOnly(id) { if (id !== OWNER) throw new Error('Only the owner can do this.'); }
   async listPeople(id) {
     this.ownerOnly(id); const here = this.people(), out = here.filter(p => p.id !== OWNER).map(p => ({ id: p.id, name: p.name })), k = this.my(OWNER).get('google');
@@ -1019,7 +1028,7 @@ export class House {
   /* ---------- what the app asks for ---------- */
   actions() {
     return {
-      ping: () => ({ ok: true }),
+      ping: () => ({ ok: true }), pairCode: id => this.pairCode(id),
       pull: id => ({ rev: this.my(id).get('rev', 0), state: this.library(id), beats: this.my(id).get('beats', {}), missed: this.missed(id) }),
       push: async (id, b) => {
         const m = this.my(id), pub = (await this.keys()).pub; if (b.rev !== m.get('rev', 0)) return { conflict: true, rev: m.get('rev', 0), state: this.library(id) };
@@ -1103,7 +1112,7 @@ export class House {
       if (/name="payload"/.test(t)) t = t.split('name="payload"')[1].replace(/^[\s\S]*?\r?\n\r?\n/, '').split(/\r?\n--/)[0]; // Plex sends a form with a "payload" part
       else if (/^payload=/.test(t)) t = new URLSearchParams(t).get('payload'); return json(await this.scrobble(id, JSON.parse(t)));
     }
-    const b = JSON.parse(t); if (b.do === 'login') return json(await this.login(b)); if (b.do === 'join') return json(await this.join(b)); if (b.do === 'shared') return json(await this.shared(b)); if (b.do === 'adopt') return json(await this.opened(await this.adopt(b.k)));
+    const b = JSON.parse(t); if (b.do === 'login') return json(await this.login(b)); if (b.do === 'join') return json(await this.join(b)); if (b.do === 'shared') return json(await this.shared(b)); if (b.do === 'pair') return json(this.pair(b)); if (b.do === 'adopt') return json(await this.opened(await this.adopt(b.k)));
     const id = this.who(b.k); if (!id) return json({ error: GONE }); this.zone(id); const l = this.actions(); return json(Object.hasOwn(l, b.do) ? await l[b.do](id, b) : { error: 'Unknown request.' });
   }
 
