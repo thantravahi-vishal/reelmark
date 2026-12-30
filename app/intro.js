@@ -1,4 +1,4 @@
-/* The opening: the logo and the name come in behind a soft edge of light, then the name moves up into its place at the top of the page.
+/* The opening: the name alone comes in behind a soft edge of light, then moves up into its place at the top of the page.
    Once per opening, not on reloads. A tap skips to the page. People who ask their device for less motion go straight in. */
 (() => {
   let seen = false; try { seen = !!sessionStorage.getItem('reelmark-intro'); sessionStorage.setItem('reelmark-intro', '1'); } catch (e) { }
@@ -12,7 +12,7 @@
     if (left || over) return; left = true;
     try {
       const to = document.querySelector('#bar .name'), a = word.getBoundingClientRect(), b = to && to.getBoundingClientRect(), o = { duration: OUT, easing: EASE, fill: 'forwards' };
-      el.querySelector('i').animate({ opacity: [0] }, { ...o, duration: OUT * .5 }); el.querySelector('.mark').animate({ opacity: [0] }, { ...o, easing: 'ease-out', duration: OUT * .25 }); // gone before the name passes it el.querySelector('b').animate({ opacity: [1, 0] }, { ...o, easing: 'ease-out', delay: OUT * .5, duration: OUT * .5 });
+      el.querySelector('i').animate({ opacity: [0] }, { ...o, duration: OUT * .5 }); el.querySelector('b').animate({ opacity: [1, 0] }, { ...o, easing: 'ease-out', delay: OUT * .5, duration: OUT * .5 });
       if (b && b.width && b.top >= 0) { // the last frame lies exactly on the real name, so nothing jumps
         root.classList.add('landing'); const r = document.createRange(); r.selectNodeContents(to); const c = r.getBoundingClientRect(), k = c.width / a.width;
         word.animate({ transform: ['none', `translate(${c.left - a.left}px,${c.top + c.height / 2 - a.top - a.height * k / 2}px) scale(${k})`] }, o);
