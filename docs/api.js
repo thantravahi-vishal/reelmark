@@ -77,11 +77,10 @@ const RealApi = (() => {
       const a = MOVIE_ASK(+id.slice(2)), m = await td(a.path, a.q); if (!m) throw Object.assign(new Error('That movie was not found.'), { notFound: true });
       return fromMovie(m);
     }
-    if (id.startsWith('x')) {
-      const x = await td('/tv/' + +id.slice(1) + '/external_ids') || {};
-      const s = (x.tvdb_id && await lookup('thetvdb', x.tvdb_id)) || (x.imdb_id && await lookup('imdb', x.imdb_id));
-      if (!s) throw Object.assign(new Error('TVmaze does not have this show yet, so its episodes cannot be tracked.'), { notFound: true });
-      const it = await get(s.id); it.ids.tmdb = +id.slice(1); return it;
+    if (EARLY.test(id)) { // not a TVmaze number: TVmaze's page when it has one, else what TMDB or MyAnimeList knows
+      if (id[0] === 'x' && !key()) throw Object.assign(new Error('Add your free TMDB key first.'), { needKey: true });
+      const g = earlyTitle(id, !!key(), Date.now()); let r = g.next(), bad = null; while (!r.done) { let v; try { v = await askNow(r.value); } catch (e) { bad = e; } r = g.next(v); }
+      if (r.value) return r.value; throw r.value === undefined && bad || Object.assign(new Error('That show was not found.'), { notFound: true });
     }
     const s = await tm(TV_PATH(+id.slice(2))); if (!s) throw Object.assign(new Error('That show was not found.'), { notFound: true });
     return fromShow(s);
@@ -252,6 +251,7 @@ const RealApi = (() => {
   const trending = async () => (await td('/trending/all/week')).results.filter(x => x.media_type === 'movie' || x.media_type === 'tv').map(x => ({ ...(x.media_type === 'movie' ? fromMovie(x) : fromTdTv(x)), wide: x.backdrop_path ? TMDB_IMG.replace(/w\d+$/, 'w780') + x.backdrop_path : '' }));
   const theatres = async () => (await td('/movie/now_playing', { region: local.country || 'US' })).results.map(fromMovie);
   // Answers one question from the background check in sweep.js: null means not found, undefined means it failed.
+  const askNow = q => q.svc === 'TMDB' ? td(q.path, q.q) : q.svc === 'Tenrai' ? jk(q.path) : tm(q.path); // the same, while you wait: a failure is thrown
   async function ask(q) {
     try {
       if (q.svc === 'TMDB') return await td(q.path, q.q);

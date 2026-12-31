@@ -58,6 +58,48 @@ function pickAnime(list, it) {
 const TV_PATH = id => '/shows/' + id + '?embed%5B%5D=episodes&embed%5B%5D=cast';
 const MOVIE_ASK = id => ({ svc: 'TMDB', path: '/movie/' + id, q: { append_to_response: 'credits,release_dates' } });
 
+/* ---------- shows TVmaze does not have yet ----------
+   They open with what TMDB (id x…) or MyAnimeList (id ma…) knows, and become the TVmaze title, with everything you marked, once it is there. */
+// Is this TVmaze show the one meant? The same name, and not an old show that is being made again.
+function sameShow(s, names, year, now) {
+  if (!names.includes(plainTitle(s.name))) return false; const y = s.premiered ? +s.premiered.slice(0, 4) : 0;
+  return y && year ? Math.abs(y - year) <= 1 : !y || y >= new Date(now).getFullYear();
+}
+function* tvmazeFull(id) { const s = yield { svc: 'TVmaze', path: TV_PATH(id) }; return s ? showToItem(s) : s; }
+// undefined: a service failed. null: there is no such show.
+function* earlyShow(id, now) {
+  const d = yield { svc: 'TMDB', path: '/tv/' + id, q: { append_to_response: 'external_ids' } }; if (!d) return d;
+  const x = d.external_ids || {}, names = [d.name, d.original_name].filter(Boolean).map(plainTitle).filter(Boolean), at = d.first_air_date || '', year = at ? +at.slice(0, 4) : 0; let hit = null;
+  for (const [k, v] of [['thetvdb', x.tvdb_id], ['imdb', x.imdb_id]]) if (v && !hit) { hit = yield { svc: 'TVmaze', path: '/lookup/shows?' + k + '=' + encodeURIComponent(v) }; if (hit === undefined) return undefined; }
+  if (!hit) { const r = yield { svc: 'TVmaze', path: '/search/shows?q=' + encodeURIComponent(d.name) }; if (r === undefined) return undefined; hit = (r || []).map(y => y.show).find(s => sameShow(s, names, year, now)); }
+  if (hit) { const it = yield* tvmazeFull(hit.id); if (it) it.ids.tmdb = +id; if (it || it === undefined) return it; }
+  const eps = [], jp = (d.origin_country || []).includes('JP') || d.original_language === 'ja', cartoon = (d.genres || []).some(g => g.id === 16);
+  for (const n of (d.seasons || []).map(s => s.season_number).filter(n => n > 0).slice(-12)) { const r = yield { svc: 'TMDB', path: '/tv/' + id + '/season/' + n }; if (r === undefined) return undefined; ((r && r.episodes) || []).forEach(e => eps.push({ s: n, n: e.episode_number, name: e.name || '', at: e.air_date || '', rt: e.runtime || 0 })); }
+  if (!eps.length && at) eps.push({ s: 1, n: 1, name: '', at, rt: 0 }); // only the first day is known, which is enough to tell you
+  const it = { id: 'x' + id, kind: jp && cartoon ? 'anime' : 'tv', title: d.name, year, premiered: at, genres: [...new Set((d.genres || []).map(g => TMDB_GENRES[g.id] || g.name))], network: ((d.networks || [])[0] || {}).name || '', country: jp ? 'Japan' : '', runtime: (d.episode_run_time || [])[0] || 0,
+    img: d.poster_path ? TMDB_IMG + d.poster_path : '', summary: d.overview || '', siteRating: d.vote_count ? Math.round((d.vote_average || 0) * 10) / 10 : 0, ended: /^(Ended|Canceled)$/.test(d.status || ''), ids: { tmdb: +id, imdb: x.imdb_id || '', tvdb: x.tvdb_id || 0 }, eps, cast: [], fetched: now };
+  if (it.kind === 'anime' && d.original_name) it.titles = { en: d.name, romaji: '', ja: d.original_name }; if (!eps.length) it.coming = { name: d.name, when: '' }; return it;
+}
+function* earlyAnime(mal, tmdb, now) {
+  const r = yield { svc: 'Tenrai', path: '/anime/' + mal }; if (r === undefined) return undefined; const a = r && r.data; if (!a) return null;
+  const names = [...new Set(animeNames(a).map(animeBase).filter(Boolean))], first = !animeNames(a).some(n => seasonOf(n).season > 1), from = String((a.aired || {}).from || ''), year = first ? a.year || parseInt(from) || 0 : 0;
+  for (const q of [...new Set([a.title_english, a.title].filter(Boolean).map(t => seasonOf(t).base))]) { const l = yield { svc: 'TVmaze', path: '/search/shows?q=' + encodeURIComponent(q) }; if (l === undefined) return undefined; const s = (l || []).map(y => y.show).find(s => first ? sameShow(s, names, year, now) : names.includes(plainTitle(s.name))); if (s) return yield* tvmazeFull(s.id); }
+  if (tmdb) for (const q of [...new Set([a.title_english, a.title_japanese].filter(Boolean).map(t => seasonOf(t).base))]) {
+    const l = yield { svc: 'TMDB', path: '/search/tv', q: { query: q } }; if (l === undefined) return undefined;
+    const t = ((l && l.results) || []).find(t => (t.genre_ids || []).includes(16) && [t.name, t.original_name].some(n => names.includes(plainTitle(n)) || (a.title_japanese && n === a.title_japanese)) && (!first || !year || !t.first_air_date || Math.abs(+t.first_air_date.slice(0, 4) - year) <= 1)); if (t) { const it = yield* earlyShow(t.id, now); if (it && !(it.mal && it.mal[1]) && first) it.mal = { 1: a.mal_id }; return it; }
+  }
+  const it = comingTitle(a); if (/^\d{4}-\d\d-\d\d/.test(from)) { it.premiered = from.slice(0, 10); it.eps = [{ s: 1, n: 1, name: '', at: it.premiered, rt: 0 }]; } return it;
+}
+const EARLY = /^(x|ma)(\d+)$/, earlyTitle = (id, tmdb, now) => { const m = EARLY.exec(id); return m[1] === 'x' ? earlyShow(m[2], now) : earlyAnime(m[2], tmdb, now); };
+// The early title becomes the real one, with everything you did to it. If you have the real one already, your marks are added to that.
+function becomes(state, early, x, now) {
+  const have = state.items[x.id]; delete state.items[early.id]; state.deleted[early.id] = now;
+  Object.values(state.lists || {}).forEach(l => { const n = (l.items || []).indexOf(early.id); if (n >= 0) { if (l.items.includes(x.id)) l.items.splice(n, 1); else l.items[n] = x.id; l.updated = now; } });
+  if (have) { have.seen = Object.assign({}, early.seen, have.seen); if (!have.list) have.list = early.list; have.updated = now; return have; }
+  ['list', 'fav', 'rating', 'memo', 'review'].forEach(k => { if (early[k] !== undefined) x[k] = early[k]; });
+  return state.items[x.id] = Object.assign(x, { seen: early.seen || {}, added: early.added, updated: now });
+}
+
 /* ---------- the check itself ----------
    opt: { tmdb: true when there is a key, country, more: () => false once time is up, news: newest entries already read; then only the titles they concern are checked } */
 function* sweep(state, now, opt) {
@@ -69,12 +111,17 @@ function* sweep(state, now, opt) {
   const offer = (x, from) => { if (known.has(x.id) || (released(x) && from.list === 'plan')) return; known.add(x.id); res.add.push(Object.assign(x, { list: 'plan', from: from.id })); };
 
   // 1. TV and anime whose TVmaze page changed since they were last read
-  const quick = !!opt.news, tv = quick ? [] : items.filter(i => !isMovie(i)), oldest = Math.min(now, ...tv.map(i => i.fetched || 0)), age = now - oldest;
+  const quick = !!opt.news, tv = quick ? [] : items.filter(i => /^tv/.test(i.id)), oldest = Math.min(now, ...tv.map(i => i.fetched || 0)), age = now - oldest;
   if (tv.length) {
     const u = yield { svc: 'TVmaze', path: '/updates/shows?since=' + (age < 0.9 * DAY ? 'day' : age < 6.5 * DAY ? 'week' : 'month') };
     const due = tv.filter(i => !i.fetched || i.fetched < now - 28 * DAY || (u && u[i.id.slice(2)] * 1000 > i.fetched)).sort((a, b) => (a.list === 'watching' ? 0 : 1) - (b.list === 'watching' ? 0 : 1) || (a.fetched || 0) - (b.fetched || 0));
     for (const i of due) { if (!more()) return res; const s = yield { svc: 'TVmaze', path: TV_PATH(i.id.slice(2)) }; if (s) res.fresh.push(showToItem(s)); }
     if (u) { const read = new Set(res.fresh.map(f => f.id)); tv.forEach(i => { if (!read.has(i.id) && !due.includes(i)) res.fresh.push({ id: i.id, fetched: now }); }); } // unchanged, so what we have is current
+  }
+  // Shows TVmaze did not have: is it there now, or is there a new date?
+  if (!quick) for (const i of items.filter(i => EARLY.test(i.id) && (log['e:' + i.id] || 0) < now - DAY * .9)) {
+    if (!more()) return res; if (i.id[0] === 'x' && !opt.tmdb) continue; const it = yield* earlyTitle(i.id, opt.tmdb, now); if (it === undefined) continue;
+    res.checked['e:' + i.id] = now; if (it && it.id === i.id) res.fresh.push(it); else if (it) res.add.push(Object.assign(it, { was: i.id }));
   }
   // 2. Movies that are not out yet, or have only just come out
   const movieNow = {};
@@ -198,7 +245,7 @@ function planSeasons(state, now) {
 function applySweep(state, res, now) {
   const added = []; state.sequels = state.sequels || { checked: {}, added: {} };
   const moved = (i, name, when) => res.moved.push({ it: i, name, when: when || '' });
-  res.fresh.forEach(f => { const i = state.items[f.id]; if (!i || (f.fetched || 0) < (i.fetched || 0)) return; const was = i.list; applyFresh(i, f, now); if (i.list === 'plan' && was !== 'plan') { const e = upcomingEp(i, now) || i.eps[i.eps.length - 1]; moved(i, 'Season ' + e.s, e.at && epTime(e) > now ? localDay(epTime(e)) : ''); } });
+  res.fresh.forEach(f => { const i = state.items[f.id]; if (!i || (f.fetched || 0) < (i.fetched || 0)) return; const was = i.list, old = JSON.stringify([i.eps, i.coming]); applyFresh(i, f, now); if (EARLY.test(i.id)) { if (f.coming) i.coming = f.coming; else if (i.eps.length) delete i.coming; if (JSON.stringify([i.eps, i.coming]) !== old) i.updated = (i.updated || 0) + 1; } if (i.list === 'plan' && was !== 'plan') { const e = upcomingEp(i, now) || i.eps[i.eps.length - 1]; moved(i, 'Season ' + e.s, e.at && epTime(e) > now ? localDay(epTime(e)) : ''); } });
   // Seasons that are announced but have no episodes listed yet. Each is told once, so one you move back stays where you put it.
   res.coming.forEach(c => {
     const i = state.items[c.id], k = 's:' + c.id + ':' + c.mal, w = 'w' + k, had = state.sequels.added; if (!i || !FOLLOWED.includes(i.list)) return;
@@ -212,11 +259,7 @@ function applySweep(state, res, now) {
   Object.assign(state.sequels.checked, res.checked);
   res.add.forEach(x => {
     const early = x.was && state.items[x.was]; delete x.was;
-    if (early && !state.items[x.id]) { // announced earlier, and TVmaze has it now: the same title with its episodes
-      ['list', 'fav', 'rating', 'memo', 'review'].forEach(k => { if (early[k] !== undefined) x[k] = early[k]; }); delete state.items[early.id]; state.deleted[early.id] = now;
-      Object.values(state.lists || {}).forEach(l => { const n = (l.items || []).indexOf(early.id); if (n >= 0) { l.items[n] = x.id; l.updated = now; } });
-      state.items[x.id] = Object.assign(x, { seen: early.seen || {}, added: early.added, updated: now }); state.sequels.added[x.id] = now; return;
-    }
+    if (early) { becomes(state, early, x, now); state.sequels.added[x.id] = now; return; } // announced earlier, and TVmaze has it now: the same title with its episodes
     const from = state.items[x.from];
     if (state.items[x.id] || (state.deleted || {})[x.id] || (state.skipped || {})[x.id] || state.sequels.added[x.id] || !from || !FOLLOWED.includes(from.list)) return;
     state.items[x.id] = Object.assign(x, { seen: {}, added: now, updated: now }); state.sequels.added[x.id] = now; added.push(state.items[x.id]);
@@ -238,4 +281,4 @@ function newlyOut(state, from, to) {
 }
 const nextOut = (state, from) => { const x = schedule(state, from - DAY, Date.now() + 60 * DAY, FOLLOWED).map(outAt).filter(t => t > from); return x.reduce((a, t) => Math.min(a, t), Infinity); };
 
-if (typeof module !== 'undefined') module.exports = { planSeasons, newsFor, NEWEST, sweep, applySweep, applyFresh, newlyOut, nextOut, showToItem, movieToItem, movieDate, seasonOf, pickAnime, plainText, TV_PATH, MOVIE_ASK, TMDB_GENRES };
+if (typeof module !== 'undefined') module.exports = { EARLY, earlyTitle, becomes, planSeasons, newsFor, NEWEST, sweep, applySweep, applyFresh, newlyOut, nextOut, showToItem, movieToItem, movieDate, seasonOf, pickAnime, plainText, TV_PATH, MOVIE_ASK, TMDB_GENRES };

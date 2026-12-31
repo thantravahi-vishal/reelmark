@@ -1,5 +1,5 @@
 /* Keeps the app itself available offline. Your library is stored separately, in the phone's own database. */
-const V = 'reelmark-83', FILES = ['./', 'index.html', 'app.css', 'config.js', 'core.js', 'list.html', 'list.js', 'sweep.js', 'smart.js', 'api.js', 'importers.js', 'intro.js', 'look.js', 'ui.js', 'extra.js', 'account.js', 'google-helper.txt', 'crunchyroll.js', 'simkl-export.txt', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+const V = 'reelmark-84', FILES = ['./', 'index.html', 'app.css', 'config.js', 'core.js', 'list.html', 'list.js', 'sweep.js', 'smart.js', 'api.js', 'importers.js', 'intro.js', 'look.js', 'ui.js', 'extra.js', 'account.js', 'google-helper.txt', 'crunchyroll.js', 'simkl-export.txt', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== V && x !== 'pics').map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
@@ -18,7 +18,7 @@ async function helper(what) {
   const l = await kv('link'); if (!l) return null; const c = new AbortController(), t = setTimeout(() => c.abort(), 12000);
   try { const r = await fetch(l.url, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ k: l.k, do: what }), signal: c.signal }); return await r.json(); } catch (e) { return null; } finally { clearTimeout(t); }
 }
-const FRESH = 12e4, show = n => self.registration.showNotification(String(n.title || 'Reelmark'), { body: String(n.body || ''), icon: 'icon-192.png', ...(n.t ? { tag: 'n' + n.t, timestamp: n.t } : {}), data: { id: /^(tv|mv|ma|ow)\d+$/.test(n.id) ? n.id : '' } });
+const FRESH = 12e4, show = n => self.registration.showNotification(String(n.title || 'Reelmark'), { body: String(n.body || ''), icon: 'icon-192.png', ...(n.t ? { tag: 'n' + n.t, timestamp: n.t } : {}), data: { id: /^(tv|mv|ma|ow|x)\d+$/.test(n.id) ? n.id : '' } });
 let line = Promise.resolve(); // one at a time, so two messages that arrive together do not both show the same note
 const inLine = f => line = line.then(f, f).catch(() => { });
 const seen = async () => (await kv('shown')) || null;
