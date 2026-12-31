@@ -223,7 +223,7 @@ const RealApi = (() => {
   const malItem = a => { const from = ((a.aired && a.aired.from || '').match(/^\d{4}-\d\d-\d\d/) || [''])[0]; return { id: 'ma' + a.mal_id, mal: a.mal_id, kind: a.type === 'Movie' ? 'movie' : 'anime', title: a.title_english || a.title, titles: { en: a.title_english || a.title, romaji: a.title, ja: a.title_japanese || '' }, other: a.title_synonyms || [], year: a.year || parseInt(a.aired && a.aired.from) || 0, premiered: from, waiting: a.status === 'Not yet aired', siteRating: a.score || 0, ids: {}, genres: [], img: a.images && a.images.jpg ? a.images.jpg.large_image_url || a.images.jpg.image_url : '' }; };
   // Anime of one genre from MyAnimeList, which has many more of them than TMDB. w: 'new' is on air now, 'soon' is announced, 'top' is best rated.
   async function animeGenre(id, w, page) {
-    const r = await jk('/anime?sfw=true&limit=25&genres=' + id + { new: '&status=airing&order_by=members', soon: '&status=upcoming&order_by=members', top: '&order_by=score' }[w] + '&sort=desc&page=' + (page || 1)); if (!r) return [];
+    const r = await jk('/anime?sfw=true&limit=25&genres=' + id + { new: '&status=airing&order_by=members', soon: '&status=upcoming&order_by=members', top: '&order_by=score', all: '&order_by=members' }[w] + '&sort=desc&page=' + (page || 1)); if (!r) return [];
     return Object.assign(r.data.filter(a => !['Music', 'PV', 'CM'].includes(a.type)).map(malItem), { more: !!(r.pagination && r.pagination.has_next_page) });
   }
   // One anime season from MyAnimeList, new seasons of older shows included, most followed first.

@@ -117,7 +117,26 @@ async function fillRows(rows, get, where) {
 const GENRE = { Action: [1, 28, 10759], Adventure: [2, 12, 10759], Comedy: [4, 35, 35], Romance: [22, 10749, 0], Thriller: [41, 53, 0], Horror: [14, 27, 0], Fantasy: [10, 14, 10765], 'Sci-Fi': [24, 878, 10765], Drama: [8, 18, 18], Crime: [0, 80, 80], Mystery: [7, 9648, 9648], Isekai: [62, 0, 0], Supernatural: [37, 0, 0], 'Slice of Life': [36, 0, 0], Sports: [30, 0, 0], School: [23, 0, 0], Psychological: [40, 0, 0], 'Martial Arts': [17, 0, 0], Mecha: [18, 0, 0], Family: [0, 10751, 10751], Animation: [0, 16, 16], History: [13, 36, 0], War: [0, 10752, 10768], Music: [19, 10402, 0], Documentary: [0, 99, 99], Reality: [0, 0, 10764], Western: [0, 37, 37] };
 const KIND3 = ['anime', 'movie', 'tv'], genreId = (g, k) => (GENRE[g] || [])[KIND3.indexOf(k)] || 0, genreOn = () => GENRE[ui.genre] ? ui.genre : 'Action';
 const genreKinds = () => (ui.dkind ? [ui.dkind] : KIND3).filter(k => k !== 'anime' || ui.dkind || !langOn() || langOn() === 'ja');
-const genreBox = () => h`<div class="head"><h2>Genres</h2></div><div class="genres" id="genres">${Object.keys(GENRE).filter(g => genreKinds().some(k => genreId(g, k))).map(g => h`<button data-do="opengenre" data-v="${g}">${g}</button>`)}</div>`;
+/* Genres at the end of Discover, and below them every title of the chosen type, most followed first. Tapping a genre leaves only that genre. */
+const catOn = () => ui.cat && genreKinds().some(k => genreId(ui.cat, k)) ? ui.cat : '', catKinds = () => genreKinds().filter(k => !catOn() || genreId(catOn(), k)), catKey = () => JSON.stringify([catOn(), ui.dkind, langOn()]);
+const catName = () => { const what = [langName(), ui.dkind ? { anime: 'anime', movie: 'movies', tv: 'series' }[ui.dkind] : langName() ? '' : 'titles'].filter(Boolean).join(' '); return catOn() ? ui.dkind || langName() ? catOn() + ' · ' + what[0].toUpperCase() + what.slice(1) : catOn() : 'All ' + what; };
+const catHead = () => h`<h2>${catName()}</h2>${catOn() ? h`<button class="see" data-do="opengenre" data-v="${catOn()}">New and upcoming</button>` : ''}`;
+const catTile = x => { if (x.mal) return seasonTile(x); keep(x); const m = owned(x); return tile(m || x, [x.year || '', ui.dkind ? '' : isMovie(x) ? 'Movie' : KINDS[x.kind]].filter(Boolean).join(' · '), { label: m ? STATUS[m.list] : '' }); };
+const catGet = (k, page) => k === 'anime' && catOn() ? cached(['genre', genreId(catOn(), k), 'all', page].join(), () => Api.animeGenre(genreId(catOn(), k), 'all', page)) : (q => cached('best' + JSON.stringify(q), () => Api.browse(q)))({ kind: k, page, sort: 'popular', lang: k === 'anime' ? '' : langOn(), ...(catOn() ? { gid: genreId(catOn(), k) } : {}) });
+function genreBox() {
+  const k = keptFor('cat', catKey());
+  return h`<div class="head"><h2>Genres</h2></div><div class="genres" id="genres">${['', ...Object.keys(GENRE).filter(g => genreKinds().some(k => genreId(g, k)))].map(g => h`<button data-do="pickcat" data-v="${g}" aria-pressed="${String(g === catOn())}">${g || 'All genres'}</button>`)}</div>
+  <div class="head" id="cathead">${catHead()}</div><div id="cat" class="grid">${k ? k.list.map(catTile) : h`<p class="dim">Loading…</p>`}</div><p class="dim" id="catnote">${k ? k.note : ''}</p>${moreBtn('morecat', k && k.more)}`;
+}
+async function fillCat(add) {
+  const el = $('#cat'), was = catKey(), k = keptFor('cat', was), live = () => el.isConnected && catKey() === was; if (!el || (k && !add)) return; const page = add && k ? k.page + 1 : 1;
+  const got = await Promise.allSettled(catKinds().map(k => catGet(k, page))), bad = got.find(g => g.status === 'rejected'), lists = got.filter(g => g.status === 'fulfilled').map(g => g.value); if (!live()) return;
+  if (add && bad) return toast(bad.reason.message); // nothing is skipped: the same page is asked for again next time
+  const out = new Map(), had = new Set(add && k ? k.list.map(x => x.id) : []); for (let i = 0; i < Math.max(0, ...lists.map(l => l.length)); i++) lists.forEach(l => { const x = l[i]; if (x && (x.img || DEMO) && !had.has(x.id)) out.set(x.id, x); });
+  const l = [...out.values()], note = bad ? bad.reason.message : '', more = lists.some(l => l.more), html = h`${l.map(catTile)}`.s; el.classList.remove('old'); $('#catnote').textContent = note; $('[data-do=morecat]').hidden = !more;
+  if (add) el.insertAdjacentHTML('beforeend', html); else el.innerHTML = html || (note ? '' : '<p class="dim">Nothing is listed for this choice.</p>');
+  if (!bad) kept.cat = { key: was, at: now(), page, more, note, list: add && k ? k.list.concat(l) : l };
+}
 const genreRows = () => [...(ottKinds(genreOn()).length ? [ottRow([langName(), ui.dkind && (langOn() ? { movie: 'movies', tv: 'series' } : { anime: 'Anime', movie: 'Movies', tv: 'Series' })[ui.dkind]].filter(Boolean).join(' '))] : []), ...genreKinds().filter(k => genreId(genreOn(), k)).flatMap(k => [['new', k === 'anime' ? 'Airing now' : 'New'], ['soon', 'Upcoming'], ['top', 'Best rated']].filter(w => w[0] !== 'top' || k === 'anime').map(([w, l]) => ({ k, w, id: 'l-' + k + '-' + w, name: l + ' · ' + [k !== 'anime' && langName(), k === 'anime' ? 'Anime' : langName() ? k === 'movie' ? 'movies' : 'series' : k === 'movie' ? 'Movies' : 'Series'].filter(Boolean).join(' ') })))];
 function genreGet(r, page) {
   if (r.w === 'ott') return ottMix(page, genreOn());
@@ -267,6 +286,8 @@ Object.assign(DO, {
   types(d, el) { showTypes(el.getAttribute('aria-expanded') !== 'true'); },
   bestset(d) { best()[d.k] = d.v; bestAgain(); bestSheet(); },
   picklang(d) { best().lang = d.v; local.bestLang = d.v; saveLocal(); if (route === 'best') bestAgain(); else { ui.anew = true; render(); } },
+  pickcat(d) { ui.cat = d.v === catOn() ? '' : d.v; document.querySelectorAll('#genres button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === catOn()))); $('#cathead').innerHTML = put(catHead()); $('#cat').classList.add('old'); delete kept.cat; return fillCat(); }, // the old list stays, dimmed, until the new one is there, so the page does not jump
+  async morecat(d, el) { el.disabled = true; await fillCat(true); el.disabled = false; },
   opengenre(d) { ui.genre = d.v; nameGenre(); startOver('genre'); location.hash = '#genre'; }, genreall(d) { startOver('genreall'); ui.gall = { k: d.k, w: d.v }; location.hash = '#genreall'; },
   async moregenre(d, el) { el.disabled = true; ui.gpage++; await fillGenreAll(true); el.disabled = false; },
   golang(d) { ui.dwas = ui.dkind; ui.dkind = d.k || ui.dkind; Object.assign(best(), { when: d.v, by: 'rating', genre: '', year: '' }); startOver('best'); location.hash = '#best'; },

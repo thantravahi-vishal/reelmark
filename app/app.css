@@ -211,3 +211,4 @@ a,button,label,select,summary,input,[data-do]{touch-action:manipulation}
 #bar .tnow svg:first-child,.stage #bar .try{display:none}.tline .types{margin-top:3px}.tline .tnow{height:44px}
 @media(max-width:270px){.types .tnow span{display:none}.types .tnow,#bar .types .tnow{padding:0 9px;height:38px;gap:3px}#bar .tnow svg:first-child{display:block}#bar .tnow svg:last-child,.stage #refresh{display:none}.stage #bar h1{font-size:16px}.kinds{grid-template-columns:1fr}}
 .slide:nth-child(10) .cap2{left:134px}@media(max-width:270px){.slide:nth-child(10) .cap2{left:92px}}
+.genres button[aria-pressed=true]{background:var(--on);color:var(--accent)}#cat{transition:opacity .15s}#cat.old{opacity:.45}#catnote:empty{display:none}

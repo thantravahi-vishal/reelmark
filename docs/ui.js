@@ -591,7 +591,7 @@ const SLIDES = '.shelf[id], #genres, #s-chips'; let want = null;
 function keepPlace() {
   if (!want) return; if (now() > want.until || want.route !== route) { want = null; return; }
   document.querySelectorAll(SLIDES).forEach(e => { const x = want.x[e.id]; if (!x) return; e.scrollLeft = x; if (Math.abs(e.scrollLeft - x) < 2) want.x = { ...want.x, [e.id]: 0 }; }); // back in place, so it is yours again
-  if (want.y) { scrollTo(0, want.y); if (Math.abs(scrollY - want.y) < 2) want.y = 0; }
+  if (want.y) { scrollTo(0, want.y); if (Math.abs(scrollY - want.y) < 2 && !document.querySelector('.shelf>.dim:only-child')) want.y = 0; } // rows above that are still loading would push it away again
 }
 new MutationObserver(keepPlace).observe($('#view'), { childList: true, subtree: true });
 ['touchstart', 'wheel', 'mousedown', 'keydown'].forEach(n => addEventListener(n, () => { want = null; }, { passive: true, capture: true }));
@@ -622,12 +622,12 @@ function render() {
   const row = $('#seasons'), cur = row && row.querySelector('[aria-pressed=true]'); if (cur) row.scrollLeft = cur.offsetLeft - row.offsetLeft - (row.clientWidth - cur.offsetWidth) / 2;
   if (!same) Look.enter($('#view'));
   scrollTo(0, to);
-  want = { route: x, x: (same || BACK(x)) && slides[x] || {}, y: same ? 0 : to, until: now() + 6e3 }; keepPlace(); ui.anew = false;
+  want = { route: x, x: (same || BACK(x)) && slides[x] || {}, y: same && x !== 'discover' ? 0 : to, until: now() + 6e3 }; keepPlace(); ui.anew = false;
   if ($('#pick-anime')) loadPicks();
   if (x === 'search' && ui.find) runSearch();
   if (x === 'best') showLang();
   if (x === 'discover') {
-    const face1 = x => { keep(x); return tile(owned(x) || x); }; fillHero(); if ($('#season')) fillSeason(); showLang(); if (langOn()) return void fillLang(); fillOtt(); fillBest();
+    const face1 = x => { keep(x); return tile(owned(x) || x); }; fillHero(); fillCat(); if ($('#season')) fillSeason(); showLang(); if (langOn()) return void fillLang(); fillOtt(); fillBest();
     fill('#trending', () => cached('trending', Api.trending).then(l => animeFirst(kindOnly(l))), face1); fill('#theatres', () => cached('theatres', Api.theatres), face1); fill('#today', () => cached('today', Api.today).then(l => animeFirst(kindOnly(l))), x => { keep(x); return tile(owned(x) || x, x.airs ? fmtTime(x.airs) + (x.network ? ', ' + x.network : '') : null, { label: x.ep || '' }); }); }
 }
 const memo = {}; const cached = (k, f) => memo[k] && memo[k].t > now() - 18e5 ? memo[k].p : (memo[k] = { t: now(), p: f().catch(e => { delete memo[k]; throw e; }) }).p;
