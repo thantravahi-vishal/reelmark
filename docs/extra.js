@@ -46,17 +46,18 @@ function worthList(note) {
 function viewServices() { if (!Api.hasMovies()) return keyCard(); setTimeout(checkServices); return h`<p class="dim">Which streaming service has the most of what you watch and plan to watch in ${(COUNTRIES.find(x => x[0] === watchIn()) || ['', watchIn()])[1]}.</p><div id="worth">${worthList('Checking your titles…')}</div>`; }
 
 /* ---------- best and new: one line of choices, everything else behind Filter ---------- */
-const LANGS = [['te', 'Telugu'], ['hi', 'Hindi'], ['ta', 'Tamil'], ['ml', 'Malayalam'], ['kn', 'Kannada'], ['en', 'English'], ['ko', 'Korean'], ['ja', 'Japanese'], ['bn', 'Bengali'], ['mr', 'Marathi'], ['pa', 'Punjabi'], ['zh', 'Chinese'], ['es', 'Spanish'], ['fr', 'French']], WHEN = [['soon', 'Upcoming'], ['new', 'New'], ['ott', 'Now on OTT'], ['top', 'Best']];
+const LANGS = [['te', 'Telugu'], ['hi', 'Hindi'], ['ta', 'Tamil'], ['ml', 'Malayalam'], ['kn', 'Kannada'], ['en', 'English'], ['ko', 'Korean'], ['ja', 'Japanese'], ['bn', 'Bengali'], ['mr', 'Marathi'], ['pa', 'Punjabi'], ['zh', 'Chinese'], ['es', 'Spanish'], ['fr', 'French']], WHEN = [['soon', 'Upcoming'], ['new', 'New'], ['ott', 'On OTT'], ['top', 'Popular']];
 ICON.filter = 'M4 7h9M17 7h3M4 17h3M11 17h9M15 9.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM9 19.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z';
 const best = () => ui.best = ui.best || { when: 'soon', lang: local.bestLang || '', genre: '', year: '', by: 'rating', page: 1 }, langOn = () => ui.dkind === 'anime' ? '' : best().lang;
 // Series do not run in theatres, so that choice is not there on the TV tab.
 const bestWhen = () => best().when === 'ott' && ui.dkind === 'tv' ? 'soon' : best().when;
 const bestKinds = () => bestWhen() === 'ott' ? [ui.dkind || 'movie'] : ui.dkind ? [ui.dkind] : ['anime', 'movie', 'tv'].filter(k => k !== 'anime' || !langOn() || langOn() === 'ja');
-function bestAsk(kind, page, b = best(), when = bestWhen()) {
+function bestAsk(kind, page, b = best(), when = bestWhen()) { // best rated is for anime only (vikas); movies and series go by how many watch them
+  const by = kind === 'anime' && (b !== ui.best || ui.dkind) ? b.by : 'popular';
   const day = n => localDay(now() + n * DAY), q = { kind, page, genre: b.genre, lang: langOn(), sort: 'popular' };
   if (when === 'ott') return { ...q, kind: 'movie', anime: kind === 'anime', ott: watchIn(), from: day(-270), to: day(0) };
   if (when === 'soon') return { ...q, from: day(1), to: day(400) }; if (b.when === 'new') return { ...q, from: day(-60), to: day(0) };
-  return { ...q, sort: b.by, year: b.year, to: b.year ? '' : day(0), votes: b.by === 'rating' ? (langOn() && langOn() !== 'en' ? 20 : 200) / (b.year ? 4 : 1) : 0 };
+  return { ...q, sort: by, year: b.year, to: b.year ? '' : day(0), votes: by === 'rating' ? (langOn() && langOn() !== 'en' ? 20 : 200) / (b.year ? 4 : 1) : 0 };
 }
 /* New anime comes from TMDB. New seasons of older anime are not new shows there, so the ones starting next season are added from the season row. */
 function nextSeasons() {
@@ -69,10 +70,16 @@ async function bestList(page) {
   return { list: lists.flat().filter(x => x.img || DEMO), lists, more: lists.some(l => l.more) };
 }
 /* The language of movies and series, in the open at the top of Discover. Choosing one turns the whole page to that language. */
+/* ---------- what Discover shows: everything, or one kind ---------- */
+Object.assign(ICON, { shut: 'M6 6l12 12M18 6L6 18', kall: 'M12 4l9 4.500-9 4.500-9-4.500zM3 12.500l9 4.500 9-4.500M3 16.500l9 4.500 9-4.500', kanime: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM4.500 11c4 0 6.500-1.500 7.500-4.500 1 3 3.500 4.500 7.500 4.500M9 13.500v1M15 13.500v1M10 17c1.300.8 2.700.8 4 0', kmovie: 'M4 10h16v10H4zM4 10l-.8-3.500L18.800 3l.8 3.500zM8.500 5.500l2.500 2.800M13.500 4.300l2.500 2.800', ktv: 'M3 5h18v12H3zM8 21h8M12 17v4' });
+const TYPES = { '': 'All', anime: 'Anime', movie: 'Movies', tv: 'TV shows' };
+const typeBox = () => h`<div class="types"><button class="tnow" data-do="types" aria-expanded="false" aria-label="Title types: ${TYPES[ui.dkind]}">${icon('k' + (ui.dkind || 'all'))}<span>${TYPES[ui.dkind]}</span>${icon('down')}</button><div class="tpop" role="group" aria-label="Title types" hidden><div class="split"><b>Title types</b><button data-do="types" aria-expanded="true" aria-label="Close">${icon('shut')}</button></div><div class="kinds">${Object.entries(TYPES).map(([v, l]) => h`<button data-do="dkind" data-v="${v}" aria-pressed="${String(v === ui.dkind)}">${icon('k' + (v || 'all'))}${l}</button>`)}</div></div></div>`;
+function showTypes(on) { const p = $('.tpop'); if (!p || p.hidden === !on) return; p.hidden = !on; $('.tnow').setAttribute('aria-expanded', String(on)); if (!on && p.contains(document.activeElement)) $('.tnow').focus(); }
+document.addEventListener('pointerdown', e => { if (!e.target.closest('.types')) showTypes(false); }); document.addEventListener('keydown', e => { if (e.key === 'Escape') showTypes(false); });
 const langRow = () => ui.dkind === 'anime' ? '' : h`<div class="chips langs" role="group" aria-label="Language">${[['', 'Any language'], ...LANGS].map(([v, l]) => h`<button class="chip" data-do="picklang" data-v="${v}" aria-pressed="${String(v === langOn())}">${l}</button>`)}</div>`;
 const showLang = () => { const row = $('.langs'), cur = row && row.querySelector('[aria-pressed=true]'); if (cur) row.scrollLeft = cur.offsetLeft - row.offsetLeft - (row.clientWidth - cur.offsetWidth) / 2; };
 const langName = () => (LANGS.find(l => l[0] === langOn()) || [])[1];
-const langRows = () => (ui.dkind ? [ui.dkind] : ['anime', 'movie', 'tv'].filter(k => k !== 'anime' || langOn() === 'ja')).flatMap(k => [['ott', 'Now on OTT'], ['new', 'New'], ['soon', 'Upcoming'], ['top', 'Best rated']].filter(w => w[0] !== 'ott' || k === 'movie').map(([w, l]) => ({ k, w, id: 'l-' + k + '-' + w, name: l + ' · ' + (k === 'anime' ? 'Anime' : langName() + (k === 'movie' ? ' movies' : ' series')) })));
+const langRows = () => (ui.dkind ? [ui.dkind] : ['anime', 'movie', 'tv'].filter(k => k !== 'anime' || langOn() === 'ja')).flatMap(k => [['ott', 'Now on OTT'], ['new', 'New'], ['soon', 'Upcoming'], ['top', 'Best rated']].filter(w => w[0] === 'ott' ? k === 'movie' : w[0] !== 'top' || k === 'anime').map(([w, l]) => ({ k, w, id: 'l-' + k + '-' + w, name: l + ' · ' + (k === 'anime' ? 'Anime' : langName() + (k === 'movie' ? ' movies' : ' series')) })));
 const langPage = () => !Api.hasMovies() ? keyCard() : h`${langRows().map(r => rowPart(r, 'discover', 'golang'))}<p class="dim" id="l-none" hidden>Nothing is listed in this language right now.</p>`;
 const fillLang = () => fillRows(langRows(), r => { const q = bestAsk(r.k, 1, { when: r.w, by: 'rating', genre: '', year: '' }, r.w); return cached('best' + JSON.stringify(q), () => Api.browse(q)); }, () => route);
 function rowTile(r, x) {
@@ -100,12 +107,12 @@ const GENRE = { Action: [1, 28, 10759], Adventure: [2, 12, 10759], Comedy: [4, 3
 const KIND3 = ['anime', 'movie', 'tv'], genreId = (g, k) => (GENRE[g] || [])[KIND3.indexOf(k)] || 0, genreOn = () => GENRE[ui.genre] ? ui.genre : 'Action';
 const genreKinds = () => (ui.dkind ? [ui.dkind] : KIND3).filter(k => k !== 'anime' || ui.dkind || !langOn() || langOn() === 'ja');
 const genreBox = () => h`<div class="head first"><h2>Genres</h2></div><div class="genres" id="genres">${Object.keys(GENRE).filter(g => genreKinds().some(k => genreId(g, k))).map(g => h`<button data-do="opengenre" data-v="${g}">${g}</button>`)}</div>`;
-const genreRows = () => genreKinds().filter(k => genreId(genreOn(), k)).flatMap(k => [['ott', 'Now on OTT'], ['new', k === 'anime' ? 'Airing now' : 'New'], ['soon', 'Upcoming'], ['top', 'Best rated']].filter(w => w[0] !== 'ott' || k === 'movie').map(([w, l]) => ({ k, w, id: 'l-' + k + '-' + w, name: l + ' · ' + [k !== 'anime' && langName(), k === 'anime' ? 'Anime' : langName() ? k === 'movie' ? 'movies' : 'series' : k === 'movie' ? 'Movies' : 'Series'].filter(Boolean).join(' ') })));
+const genreRows = () => genreKinds().filter(k => genreId(genreOn(), k)).flatMap(k => [['ott', 'Now on OTT'], ['new', k === 'anime' ? 'Airing now' : 'New'], ['soon', 'Upcoming'], ['top', 'Best rated']].filter(w => w[0] === 'ott' ? k === 'movie' : w[0] !== 'top' || k === 'anime').map(([w, l]) => ({ k, w, id: 'l-' + k + '-' + w, name: l + ' · ' + [k !== 'anime' && langName(), k === 'anime' ? 'Anime' : langName() ? k === 'movie' ? 'movies' : 'series' : k === 'movie' ? 'Movies' : 'Series'].filter(Boolean).join(' ') })));
 function genreGet(r, page) {
   const id = genreId(genreOn(), r.k); if (r.k === 'anime') return cached(['genre', id, r.w, page].join(), () => Api.animeGenre(id, r.w, page));
   const q = { ...bestAsk(r.k, page, { when: r.w, by: 'rating', genre: '', year: '' }, r.w), gid: id }; if (r.w === 'new') q.from = localDay(now() - 120 * DAY); return cached('best' + JSON.stringify(q), () => Api.browse(q));
 }
-const viewGenre = () => { const l = genreRows(); setTimeout(() => { showLang(); fillGenre(); }); return h`<div class="seg kinds">${[['', 'All'], ...Object.entries(KINDS)].map(([v, n]) => h`<button data-do="dkind" data-v="${v}" aria-pressed="${String(v === ui.dkind)}">${n}</button>`)}</div>${langRow()}${l.map(r => rowPart(r, 'genre,' + genreOn(), 'genreall'))}${l.length ? '' : h`<div class="empty"><h3>No separate list</h3><p>${ui.dkind === 'tv' ? 'Series' : ui.dkind === 'movie' ? 'Movies' : 'Anime'} are not sorted under ${genreOn()}. Choose All to see the rest.</p></div>`}<p class="dim" id="l-none" hidden>Nothing is listed for this choice right now.</p>`; };
+const viewGenre = () => { const l = genreRows(); setTimeout(() => { showLang(); fillGenre(); }); return h`<div class="tline">${typeBox()}${langRow()}</div>${l.map(r => rowPart(r, 'genre,' + genreOn(), 'genreall'))}${l.length ? '' : h`<div class="empty"><h3>No separate list</h3><p>${ui.dkind === 'tv' ? 'Series' : ui.dkind === 'movie' ? 'Movies' : 'Anime'} are not sorted under ${genreOn()}. Choose All to see the rest.</p></div>`}<p class="dim" id="l-none" hidden>Nothing is listed for this choice right now.</p>`; };
 const fillGenre = () => fillRows(genreRows(), r => genreGet(r, 1), () => [route, genreOn()].join());
 /* One row of a genre, in full. */
 const genreRow = () => genreRows().find(r => ui.gall && r.k === ui.gall.k && r.w === ui.gall.w) || genreRows()[0];
@@ -130,14 +137,14 @@ function bestTile(x) {
   const m = owned(x), b = best(), year = (x.premiered || '').slice(0, 4), date = b.when === 'top' || !x.premiered ? x.year || '' : monthDay(x.premiered + 'T12:00') + (year !== String(new Date().getFullYear()) ? ', ' + year : '');
   return tile(m || x, [x.part || '', date, ui.dkind ? '' : isMovie(x) ? 'Movie' : KINDS[x.kind]].filter(Boolean).join(' · '), { label: m ? STATUS[m.list] : '' });
 }
-function bestChosen() { const b = best(); return [b.genre, b.when === 'top' && b.year, b.when === 'top' && b.by === 'popular' && 'Most watched'].filter(Boolean); }
-const bestLine = () => { const on = bestChosen(); return h`<div class="bline"><div class="seg">${WHEN.filter(w => w[0] !== 'ott' || ui.dkind !== 'tv').map(([v, l]) => h`<button data-do="bestwhen" data-v="${v}" aria-pressed="${v === bestWhen()}">${l}</button>`)}</div><button class="tool filt" data-do="bestfilter" aria-label="Filter" aria-pressed="${on.length > 0}">${icon('filter')}</button></div>${on.length ? h`<p class="chosen">${on.join(' · ')} <button class="inl" data-do="bestclear">Clear</button></p>` : ''}`; };
-const bestBox = () => h`<div class="head"><h2>Best and new</h2><button class="see" data-do="gobest">See all</button></div><div id="bline">${bestLine()}</div><div id="best" class="shelf"><p class="dim">Loading…</p></div>`;
+function bestChosen() { const b = best(); return [b.genre, b.when === 'top' && b.year, b.when === 'top' && ui.dkind === 'anime' && b.by === 'popular' && 'Most watched'].filter(Boolean); }
+const bestLine = () => { const on = bestChosen(); return h`<div class="bline"><div class="seg">${WHEN.filter(w => w[0] !== 'ott' || ui.dkind !== 'tv').map(([v, l]) => h`<button data-do="bestwhen" data-v="${v}" aria-pressed="${v === bestWhen()}">${v === 'top' && ui.dkind === 'anime' ? 'Best' : l}</button>`)}</div><button class="tool filt" data-do="bestfilter" aria-label="Filter" aria-pressed="${on.length > 0}">${icon('filter')}</button></div>${on.length ? h`<p class="chosen">${on.join(' · ')} <button class="inl" data-do="bestclear">Clear</button></p>` : ''}`; };
+const bestBox = () => h`<div class="head"><h2>New and popular</h2><button class="see" data-do="gobest">See all</button></div><div id="bline">${bestLine()}</div><div id="best" class="shelf"><p class="dim">Loading…</p></div>`;
 /* What is on the See all pages, kept while you look at a title and come back, or mark one: every page you loaded, and your place. Opening the page anew starts over. */
 const kept = {}, bestKey = () => JSON.stringify([{ ...best(), page: 0 }, ui.dkind, watchIn()]), gallKey = () => JSON.stringify([genreOn(), ui.gall, ui.dkind, langOn(), watchIn()]);
 const keptFor = (x, key) => kept[x] && kept[x].key === key && kept[x].at > now() - 18e5 ? kept[x] : null, startOver = x => { delete kept[x]; delete scrolls[x]; delete slides[x]; };
 const moreBtn = (go, more) => h`<p class="morebtn"><button class="btn soft" data-do="${go}" ${raw(more ? '' : 'hidden')}>Show more</button></p>`;
-const viewBest = () => { const k = keptFor('best', bestKey()); best().page = k ? k.page : 1; setTimeout(() => k ? bestWhen() === 'ott' && $('#best') && fillServices(k.list, [...$('#best').children]) : fillBest()); return h`<div id="langs">${langRow()}</div><div id="bline">${bestLine()}</div><div id="best" class="grid">${k ? k.list.map(bestTile) : h`<p class="dim">Loading…</p>`}</div>${moreBtn('morebest', k && k.more)}`; };
+const viewBest = () => { const k = keptFor('best', bestKey()); best().page = k ? k.page : 1; setTimeout(() => k ? bestWhen() === 'ott' && $('#best') && fillServices(k.list, [...$('#best').children]) : fillBest()); return h`<div class="tline">${typeBox()}<div id="langs">${langRow()}</div></div><div id="bline">${bestLine()}</div><div id="best" class="grid">${k ? k.list.map(bestTile) : h`<p class="dim">Loading…</p>`}</div>${moreBtn('morebest', k && k.more)}`; };
 async function fillBest(add) {
   const el = $('#best'), key = () => JSON.stringify([best(), ui.dkind, route]), was = key(); if (!el) return; const shelf = el.className === 'shelf', more = $('[data-do=morebest]');
   try {
@@ -148,7 +155,7 @@ async function fillBest(add) {
 function bestAgain() { delete kept.best; best().page = 1; if ($('#langs')) { $('#langs').innerHTML = put(langRow()); showLang(); } $('#bline').innerHTML = put(bestLine()); const e = $('#best'); e.scrollLeft = 0; e.innerHTML = '<p class="dim">Loading…</p>'; const m = $('[data-do=morebest]'); if (m) m.hidden = true; fillBest(); }
 function bestSheet() {
   const b = best(), y = new Date().getFullYear(), set = (k, name, opts, cur) => h`<h4>${name}</h4><div class="wrapc">${opts.map(([v, l]) => h`<button class="chip" data-do="bestset" data-k="${k}" data-v="${v}" aria-pressed="${String(v) === String(cur)}">${l}</button>`)}</div>`, at = $('#dlg').open ? $('#dlg').scrollTop : 0;
-  dialog(h`<div class="split"><h2>Filter</h2><button class="btn" data-do="close">Done</button></div>${route === 'best' ? set('kind', 'Show', [['', 'All'], ...Object.entries(KINDS)], ui.dkind) : ''}${b.when === 'top' ? h`${set('by', 'Order', [['rating', 'Best rated'], ['popular', 'Most watched']], b.by)}<h4>Year</h4>${select('b-year', [['', 'Any year'], ...Array.from({ length: y - 1949 }, (_, i) => [y - i, y - i])], b.year, 'data-byear="1"')}` : ''}${set('genre', 'Genre', [['', 'Any'], ...Api.genres.map(g => [g, g])], b.genre)}`); $('#dlg').scrollTop = at;
+  dialog(h`<div class="split"><h2>Filter</h2><button class="btn" data-do="close">Done</button></div>${b.when === 'top' ? h`${ui.dkind === 'anime' ? set('by', 'Order', [['rating', 'Best rated'], ['popular', 'Most watched']], b.by) : ''}<h4>Year</h4>${select('b-year', [['', 'Any year'], ...Array.from({ length: y - 1949 }, (_, i) => [y - i, y - i])], b.year, 'data-byear="1"')}` : ''}${set('genre', 'Genre', [['', 'Any'], ...Api.genres.map(g => [g, g])], b.genre)}`); $('#dlg').scrollTop = at;
 }
 document.addEventListener('change', e => { if (e.target.dataset.byear) { best().year = e.target.value; bestAgain(); } });
 
@@ -240,12 +247,13 @@ document.addEventListener('input', e => { if (e.target.id === 'zoom') { $('#zoom
 const zoomTo = n => { Look.set('zoom', n / 100); render(); setTimeout(() => { const z = $('#zoom'); if (z) z.scrollIntoView({ block: 'center' }); }, 60); };
 document.addEventListener('change', e => { if (e.target.id === 'zoom') return zoomTo(+e.target.value); if (e.target.dataset.look) Look.set(e.target.dataset.look, e.target.checked); });
 
-Object.assign(VIEWS, { look: [viewLook, 'Appearance', 'you'], tonight: [viewTonight, 'Tonight', 'home'], together: [viewTogether, 'Together', 'home'], services: [viewServices, 'Subscriptions', 'home'], best: [viewBest, 'Best and new', 'discover'], genre: [viewGenre, 'Action', 'discover'], genreall: [viewGenreAll, 'Action', 'genre'] });
+Object.assign(VIEWS, { look: [viewLook, 'Appearance', 'you'], tonight: [viewTonight, 'Tonight', 'home'], together: [viewTogether, 'Together', 'home'], services: [viewServices, 'Subscriptions', 'home'], best: [viewBest, 'New and popular', 'discover'], genre: [viewGenre, 'Action', 'discover'], genreall: [viewGenreAll, 'Action', 'genre'] });
 const nameGenre = () => { VIEWS.genre[1] = VIEWS.genreall[1] = genreOn(); };
 Object.assign(DO, {
   zoomby(d) { zoomTo(Math.round(Look.get().zoom * 100) + d.v * 5); }, look(d) { const n = +d.v; Look.set(d.k, d.k === 'size' || d.k === 'zoom' ? n : d.v); render(); if (d.k === 'move') Look.enter($('#view')); }, lookreset() { Look.reset(); render(); toast('Back to the original look'); },
   bestwhen(d) { best().when = d.v; bestAgain(); }, bestfilter() { bestSheet(); }, bestclear() { Object.assign(best(), { genre: '', year: '', by: 'rating' }); bestAgain(); },
-  bestset(d) { if (d.k === 'kind') ui.dkind = d.v; else best()[d.k] = d.v; bestAgain(); bestSheet(); },
+  types(d, el) { showTypes(el.getAttribute('aria-expanded') !== 'true'); },
+  bestset(d) { best()[d.k] = d.v; bestAgain(); bestSheet(); },
   picklang(d) { best().lang = d.v; local.bestLang = d.v; saveLocal(); if (route === 'best') bestAgain(); else { ui.anew = true; render(); } },
   opengenre(d) { ui.genre = d.v; nameGenre(); startOver('genre'); location.hash = '#genre'; }, genreall(d) { startOver('genreall'); ui.gall = { k: d.k, w: d.v }; location.hash = '#genreall'; },
   async moregenre(d, el) { el.disabled = true; ui.gpage++; await fillGenreAll(true); el.disabled = false; },

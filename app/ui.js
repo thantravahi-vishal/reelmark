@@ -186,8 +186,7 @@ const line = (it, sub, end) => h`<a class="line" href="#t-${it.id}">${poster(it)
 /* ---------- discover ---------- */
 function viewDiscover() {
   const k = ui.dkind, on = x => !k || k === x;
-  return h`<div id="aura" aria-hidden="true"></div><div class="seg kinds">${[['', 'All'], ...Object.entries(KINDS)].map(([v, l]) => h`<button data-do="dkind" data-v="${v}" aria-pressed="${String(v === k)}">${l}</button>`)}</div>
-  ${langRow()}<div id="hero"><div class="slides"><div class="slide"></div></div></div>
+  return h`<div id="aura" aria-hidden="true"></div>${langRow()}<div id="hero"><div class="slides"><div class="slide"></div></div></div>
   ${genreBox()}
   ${langOn() ? langPage() : h`${on('anime') ? seasonRow() : ''}
   ${PICKS.filter(x => on(x[0])).map(([k, name]) => row(name + ' for you', 'pick-' + k, pickCards(k)))}
@@ -574,7 +573,7 @@ addEventListener('resize', () => { if (route) paintNav(route, /^[tl]-/.test(rout
 
 /* A tap you can feel. iPhones give a web page one way to do this: the tick of their own on/off switch, when a finger really taps its label.
    So the bar and the mark buttons carry an invisible label with a hidden switch. Android has a vibration call. */
-const FEEL = '.sw, .ink, #nav a, #top, .tops a, .stub, .chk, .chip, .seg button, #refresh, .btn.gold[data-do], .tool:not([data-do=share])', SWITCH = 'switch' in HTMLInputElement.prototype && navigator.maxTouchPoints > 0;
+const FEEL = '.sw, .ink, #nav a, #top, .tops a, .stub, .chk, .chip, .seg button, .types button, #refresh, .btn.gold[data-do], .tool:not([data-do=share])', SWITCH = 'switch' in HTMLInputElement.prototype && navigator.maxTouchPoints > 0;
 function arm(all) {
   all.forEach(b => {
     if (b.closest('form') || b.querySelector(':scope > .hx')) return; const l = document.createElement('label'), i = document.createElement('input');
@@ -614,7 +613,7 @@ function render() {
   const tops = sub ? null : TOPS.find(g => g.some(t => t[0] === x)) || (VIEWS[x] ? null : TOPS[0]), slid = {}; document.querySelectorAll(SLIDES).forEach(e => { slid[e.id] = want && want.route === from && want.x[e.id] || e.scrollLeft; }); if (from) slides[from] = ui.anew ? {} : slid;
   const heatX = $('#heat') ? $('#heat').scrollLeft : 1e4;
   document.body.classList.toggle('gate', x === 'login'); paintNav(x, sub); // measured before the page changes, or the phone has to lay everything out twice
-  $('#bar').innerHTML = h`<div>${sub || v[2] && !tops ? h`<button data-do="back" data-up="${sub && x[0] === 'l' ? 'mylists' : v[2] || 'home'}" aria-label="Back">${icon('back')}</button>` : ''}${!sub && v[1] === 'Reelmark' ? h`<h1 class="name"><b>Reel</b><span>mark</span></h1>` : h`<h1>${sub ? (x[0] === 't' ? '' : l ? l.name : 'Favourites') : v[1]}</h1>`}${DEMO && !sub ? h`<span class="try">Preview with made-up titles</span>` : ''}${canRefresh() && !sub ? h`<button id="refresh" class="${syncing ? 'spin' : ''}" data-do="refresh" aria-label="Refresh">${icon('again')}</button>` : ''}${tops || x === 'discover' ? h`<a href="#you" aria-label="You, stats and setup">${icon('you')}</a>` : ''}</div>${tops ? h`<nav class="tops" aria-label="Your library">${tops.map(([k, n]) => h`<a href="#${k}" ${raw(k === x ? 'aria-current="page"' : '')}>${n}</a>`)}</nav>` : ''}`.s;
+  $('#bar').innerHTML = h`<div>${sub || v[2] && !tops ? h`<button data-do="back" data-up="${sub && x[0] === 'l' ? 'mylists' : v[2] || 'home'}" aria-label="Back">${icon('back')}</button>` : ''}${!sub && v[1] === 'Reelmark' ? h`<h1 class="name"><b>Reel</b><span>mark</span></h1>` : h`<h1>${sub ? (x[0] === 't' ? '' : l ? l.name : 'Favourites') : v[1]}</h1>`}${DEMO && !sub ? h`<span class="try">Preview with made-up titles</span>` : ''}${x === 'discover' ? typeBox() : ''}${canRefresh() && !sub ? h`<button id="refresh" class="${syncing ? 'spin' : ''}" data-do="refresh" aria-label="Refresh">${icon('again')}</button>` : ''}${tops || x === 'discover' ? h`<a href="#you" aria-label="You, stats and setup">${icon('you')}</a>` : ''}</div>${tops ? h`<nav class="tops" aria-label="Your library">${tops.map(([k, n]) => h`<a href="#${k}" ${raw(k === x ? 'aria-current="page"' : '')}>${n}</a>`)}</nav>` : ''}`.s;
   const to = same ? y : BACK(x) ? scrolls[x] || 0 : 0, page = document.createElement('template');
   page.innerHTML = (sub ? (x[0] === 't' ? viewTitle(id) : viewList(id)) : v[0]()).s; if (!same) later(page.content, !to); $('#view').replaceChildren(page.content);
   document.body.classList.toggle('art', !!$('.hero1')); if (x === 'setup' && local.me && local.me.owner && !DEMO) loadPeople();
