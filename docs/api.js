@@ -205,7 +205,10 @@ const RealApi = (() => {
     if (f.kind === 'anime' || f.anime) { q.with_original_language = 'ja'; q.with_genres = '16' + (g.length && f.genre !== 'Animation' ? ',' + (g.find(x => x >= 10759) || g[0]) : ''); }
     else if (g.length) q.with_genres = g.join('|');
     if (f.lang && f.kind !== 'anime' && !f.anime) q.with_original_language = f.lang;
-    if (f.ott) return page(await td('/discover/movie', { ...q, region: f.ott, 'with_release_type': '2|3', 'release_date.gte': f.from, 'release_date.lte': f.to, watch_region: f.ott, with_watch_monetization_types: 'flatrate|free|ads' })); // was in that country's theatres in those months, and streams there now
+    if (f.ott) { // streams in that country now: films that came out there in those months, in theatres or online, and shows that had a new episode in them
+      const on = { watch_region: f.ott, with_watch_monetization_types: 'flatrate|free|ads' };
+      return page(await (movie ? td('/discover/movie', { ...q, ...on, region: f.ott, with_release_type: '2|3|4', 'release_date.gte': f.from, 'release_date.lte': f.to }) : td('/discover/tv', { ...q, ...on, 'air_date.gte': f.from, 'air_date.lte': f.to })));
+    }
     if (f.year) { q[d + '.gte'] = f.year + '-01-01'; q[d + '.lte'] = f.year + '-12-31'; }
     if (f.from) q[d + '.gte'] = f.from;
     if (f.to || f.sort === 'new') q[d + '.lte'] = f.to || localDay(Date.now());
@@ -217,8 +220,6 @@ const RealApi = (() => {
     [...(a || []), ...(b || [])].forEach(e => { const s = e.show || (e._embedded && e._embedded.show); if (s && !seen[s.id] && !['News', 'Talk Show', 'Sports'].includes(s.type)) seen[s.id] = Object.assign(fromShow(s), { airs: e.airstamp, ep: e.number ? epLabel({ s: e.season, n: e.number }) : '' }); });
     return Object.values(seen).sort((x, y) => y.pop - x.pop).slice(0, 20);
   }
-  // Films from the last four months that a subscription in your country has now.
-  const ott = async c => (await td('/discover/movie', { watch_region: c, with_watch_monetization_types: 'flatrate', sort_by: 'popularity.desc', 'primary_release_date.gte': localDay(Date.now() - 120 * 864e5), 'primary_release_date.lte': localDay(Date.now()) })).results.map(fromMovie);
   const malItem = a => { const from = ((a.aired && a.aired.from || '').match(/^\d{4}-\d\d-\d\d/) || [''])[0]; return { id: 'ma' + a.mal_id, mal: a.mal_id, kind: a.type === 'Movie' ? 'movie' : 'anime', title: a.title_english || a.title, titles: { en: a.title_english || a.title, romaji: a.title, ja: a.title_japanese || '' }, other: a.title_synonyms || [], year: a.year || parseInt(a.aired && a.aired.from) || 0, premiered: from, waiting: a.status === 'Not yet aired', siteRating: a.score || 0, ids: {}, genres: [], img: a.images && a.images.jpg ? a.images.jpg.large_image_url || a.images.jpg.image_url : '' }; };
   // Anime of one genre from MyAnimeList, which has many more of them than TMDB. w: 'new' is on air now, 'soon' is announced, 'top' is best rated.
   async function animeGenre(id, w, page) {
@@ -262,7 +263,7 @@ const RealApi = (() => {
   // Which season of which show each anime entry is. Read only while importing from Simkl; about 3.5 MB.
   const animeMap = async () => { const r = await fetch('https://raw.githubusercontent.com/Anime-Lists/anime-lists/master/anime-list-master.xml'); if (!r.ok) throw new Error('The anime season list did not answer.'); return r.text(); };
   const checkKey = async () => { await td('/configuration'); return true; };
-  return { get, search, find, fromUrl, animeTitles, recs, browse, animeGenre, today, theatres, ott, trending, season, seasonAlt, ask, watch, streams, more, score, episodes, story, animeMap, checkKey, hasMovies: () => !!key(), genres: [...new Set(Object.values(GENRES))].sort() };
+  return { get, search, find, fromUrl, animeTitles, recs, browse, animeGenre, today, theatres, trending, season, seasonAlt, ask, watch, streams, more, score, episodes, story, animeMap, checkKey, hasMovies: () => !!key(), genres: [...new Set(Object.values(GENRES))].sort() };
 })();
 
 if (typeof module !== 'undefined') module.exports = { RealApi, joinFound, nameScore };

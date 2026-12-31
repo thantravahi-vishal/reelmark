@@ -49,13 +49,13 @@ function viewServices() { if (!Api.hasMovies()) return keyCard(); setTimeout(che
 const LANGS = [['te', 'Telugu'], ['hi', 'Hindi'], ['ta', 'Tamil'], ['ml', 'Malayalam'], ['kn', 'Kannada'], ['en', 'English'], ['ko', 'Korean'], ['ja', 'Japanese'], ['bn', 'Bengali'], ['mr', 'Marathi'], ['pa', 'Punjabi'], ['zh', 'Chinese'], ['es', 'Spanish'], ['fr', 'French']], WHEN = [['soon', 'Upcoming'], ['new', 'New'], ['ott', 'On OTT'], ['top', 'Popular']];
 ICON.filter = 'M4 7h9M17 7h3M4 17h3M11 17h9M15 9.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM9 19.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z';
 const best = () => ui.best = ui.best || { when: 'soon', lang: local.bestLang || '', genre: '', year: '', by: 'rating', page: 1 }, langOn = () => ui.dkind === 'anime' ? '' : best().lang;
-// Series do not run in theatres, so that choice is not there on the TV tab.
-const bestWhen = () => best().when === 'ott' && ui.dkind === 'tv' ? 'soon' : best().when;
-const bestKinds = () => bestWhen() === 'ott' ? [ui.dkind || 'movie'] : ui.dkind ? [ui.dkind] : ['anime', 'movie', 'tv'].filter(k => k !== 'anime' || !langOn() || langOn() === 'ja');
+// Now on OTT has its own row on Discover, so there it is not a choice as well.
+const bestWhen = () => best().when === 'ott' && route !== 'best' ? 'soon' : best().when;
+const bestKinds = () => ui.dkind ? [ui.dkind] : ['anime', 'movie', 'tv'].filter(k => k !== 'anime' || !langOn() || langOn() === 'ja');
 function bestAsk(kind, page, b = best(), when = bestWhen()) { // best rated is for anime only (vikas); movies and series go by how many watch them
   const by = kind === 'anime' && (b !== ui.best || ui.dkind) ? b.by : 'popular';
   const day = n => localDay(now() + n * DAY), q = { kind, page, genre: b.genre, lang: langOn(), sort: 'popular' };
-  if (when === 'ott') return { ...q, kind: 'movie', anime: kind === 'anime', ott: watchIn(), from: day(-270), to: day(0) };
+  if (when === 'ott') return { ...q, ...(kind === 'afilm' ? { kind: 'movie', anime: true } : {}), ott: watchIn(), from: day(kind === 'movie' || kind === 'afilm' ? -270 : -120), to: day(0) };
   if (when === 'soon') return { ...q, from: day(1), to: day(400) }; if (b.when === 'new') return { ...q, from: day(-60), to: day(0) };
   return { ...q, sort: by, year: b.year, to: b.year ? '' : day(0), votes: by === 'rating' ? (langOn() && langOn() !== 'en' ? 20 : 200) / (b.year ? 4 : 1) : 0 };
 }
@@ -64,7 +64,15 @@ function nextSeasons() {
   const x = savedSeason(animeSeasons(now())[1]), day = localDay(now()); if (!x || best().genre) return [];
   return x.r.list.map(a => a.mal ? a : { ...a, premiered: a.began, img: a.cover || a.img }).filter(a => a.kind === 'anime' && (a.mal ? a.waiting : a.began > day)).slice(0, 16);
 }
+/* Now on OTT: anime, movies and series in turn, unless one kind is chosen. Anime brings its films along. g: a genre from GENRE. */
+const ottKinds = g => (ui.dkind === 'anime' ? ['anime', 'afilm'] : genreKinds()).filter(k => !g || ottGenre(g, k)), ottGenre = (g, k) => genreId(g, k === 'afilm' ? 'movie' : k === 'anime' ? 'tv' : k);
+async function ottMix(page, g, b = { by: 'rating', genre: '', year: '' }) {
+  const lists = await Promise.all(ottKinds(g).map(k => { const q = { ...bestAsk(k, page, b, 'ott'), ...(g ? { gid: ottGenre(g, k) } : {}) }; return cached('best' + JSON.stringify(q), () => Api.browse(q)); })), out = new Map();
+  for (let i = 0; i < Math.max(0, ...lists.map(l => l.length)); i++) lists.forEach(l => { if (l[i] && (l[i].img || DEMO)) out.set(l[i].id, l[i]); });
+  return Object.assign([...out.values()], { more: lists.some(l => l.more) });
+}
 async function bestList(page) {
+  if (bestWhen() === 'ott') { const l = await ottMix(page, '', best()); return { list: l, lists: [l], more: l.more }; }
   const b = best(), lists = await Promise.all(bestKinds().map(async kind => { const q = bestAsk(kind, page), l = await cached('best' + JSON.stringify(q), () => Api.browse(q)); if (kind !== 'anime' || bestWhen() !== 'soon' || page > 1) return l;
     const base = t => plainTitle(seasonOf(t).base), have = new Set(l.map(x => base(x.title))); return Object.assign([...l, ...nextSeasons().filter(x => !have.has(base(x.title)))].sort((a, c) => (a.premiered || '9') < (c.premiered || '9') ? -1 : 1), { more: l.more }); }));
   return { list: lists.flat().filter(x => x.img || DEMO), lists, more: lists.some(l => l.more) };
@@ -79,9 +87,12 @@ document.addEventListener('pointerdown', e => { if (!e.target.closest('.types'))
 const langRow = () => ui.dkind === 'anime' ? '' : h`<div class="chips langs" role="group" aria-label="Language">${[['', 'Any language'], ...LANGS].map(([v, l]) => h`<button class="chip" data-do="picklang" data-v="${v}" aria-pressed="${String(v === langOn())}">${l}</button>`)}</div>`;
 const showLang = () => { const row = $('.langs'), cur = row && row.querySelector('[aria-pressed=true]'); if (cur) row.scrollLeft = cur.offsetLeft - row.offsetLeft - (row.clientWidth - cur.offsetWidth) / 2; };
 const langName = () => (LANGS.find(l => l[0] === langOn()) || [])[1];
-const langRows = () => (ui.dkind ? [ui.dkind] : ['anime', 'movie', 'tv'].filter(k => k !== 'anime' || langOn() === 'ja')).flatMap(k => [['ott', 'Now on OTT'], ['new', 'New'], ['soon', 'Upcoming'], ['top', 'Best rated']].filter(w => w[0] === 'ott' ? k === 'movie' : w[0] !== 'top' || k === 'anime').map(([w, l]) => ({ k, w, id: 'l-' + k + '-' + w, name: l + ' · ' + (k === 'anime' ? 'Anime' : langName() + (k === 'movie' ? ' movies' : ' series')) })));
+const ottRow = name => ({ k: '', w: 'ott', id: 'l-mix-ott', name: 'Now on OTT' + (name ? ' · ' + name : '') });
+const langRows = () => [ottRow(langName() + (ui.dkind === 'movie' ? ' movies' : ui.dkind ? ' series' : '')), ...(ui.dkind ? [ui.dkind] : ['anime', 'movie', 'tv'].filter(k => k !== 'anime' || langOn() === 'ja')).flatMap(k => [['soon', 'Upcoming'], ['top', 'Best rated']].filter(w => w[0] !== 'top' || k === 'anime').map(([w, l]) => ({ k, w, id: 'l-' + k + '-' + w, name: l + ' · ' + (k === 'anime' ? 'Anime' : langName() + (k === 'movie' ? ' movies' : ' series')) })))];
+// The same row on the page without a language
+const ottBox = () => h`${rowPart(ottRow(), 'discover', 'golang')}<p id="l-none" hidden></p>`, fillOtt = () => fillRows([ottRow()], () => ottMix(1), () => route);
 const langPage = () => !Api.hasMovies() ? keyCard() : h`${langRows().map(r => rowPart(r, 'discover', 'golang'))}<p class="dim" id="l-none" hidden>Nothing is listed in this language right now.</p>`;
-const fillLang = () => fillRows(langRows(), r => { const q = bestAsk(r.k, 1, { when: r.w, by: 'rating', genre: '', year: '' }, r.w); return cached('best' + JSON.stringify(q), () => Api.browse(q)); }, () => route);
+const fillLang = () => fillRows(langRows(), r => { if (r.w === 'ott') return ottMix(1); const q = bestAsk(r.k, 1, { when: r.w, by: 'rating', genre: '', year: '' }, r.w); return cached('best' + JSON.stringify(q), () => Api.browse(q)); }, () => route);
 function rowTile(r, x) {
   if (x.mal) return seasonTile(x); keep(x); const m = owned(x);
   return tile(m || x, r.w === 'ott' ? onNow[watchIn() + x.id] || 'Streaming now' : r.w === 'top' || !x.premiered ? x.year || '' : monthDay(x.premiered + 'T12:00') + (x.premiered.slice(0, 4) !== String(new Date().getFullYear()) ? ', ' + x.premiered.slice(0, 4) : ''), { label: m ? STATUS[m.list] : '' });
@@ -106,9 +117,10 @@ async function fillRows(rows, get, where) {
 const GENRE = { Action: [1, 28, 10759], Adventure: [2, 12, 10759], Comedy: [4, 35, 35], Romance: [22, 10749, 0], Thriller: [41, 53, 0], Horror: [14, 27, 0], Fantasy: [10, 14, 10765], 'Sci-Fi': [24, 878, 10765], Drama: [8, 18, 18], Crime: [0, 80, 80], Mystery: [7, 9648, 9648], Isekai: [62, 0, 0], Supernatural: [37, 0, 0], 'Slice of Life': [36, 0, 0], Sports: [30, 0, 0], School: [23, 0, 0], Psychological: [40, 0, 0], 'Martial Arts': [17, 0, 0], Mecha: [18, 0, 0], Family: [0, 10751, 10751], Animation: [0, 16, 16], History: [13, 36, 0], War: [0, 10752, 10768], Music: [19, 10402, 0], Documentary: [0, 99, 99], Reality: [0, 0, 10764], Western: [0, 37, 37] };
 const KIND3 = ['anime', 'movie', 'tv'], genreId = (g, k) => (GENRE[g] || [])[KIND3.indexOf(k)] || 0, genreOn = () => GENRE[ui.genre] ? ui.genre : 'Action';
 const genreKinds = () => (ui.dkind ? [ui.dkind] : KIND3).filter(k => k !== 'anime' || ui.dkind || !langOn() || langOn() === 'ja');
-const genreBox = () => h`<div class="head first"><h2>Genres</h2></div><div class="genres" id="genres">${Object.keys(GENRE).filter(g => genreKinds().some(k => genreId(g, k))).map(g => h`<button data-do="opengenre" data-v="${g}">${g}</button>`)}</div>`;
-const genreRows = () => genreKinds().filter(k => genreId(genreOn(), k)).flatMap(k => [['ott', 'Now on OTT'], ['new', k === 'anime' ? 'Airing now' : 'New'], ['soon', 'Upcoming'], ['top', 'Best rated']].filter(w => w[0] === 'ott' ? k === 'movie' : w[0] !== 'top' || k === 'anime').map(([w, l]) => ({ k, w, id: 'l-' + k + '-' + w, name: l + ' · ' + [k !== 'anime' && langName(), k === 'anime' ? 'Anime' : langName() ? k === 'movie' ? 'movies' : 'series' : k === 'movie' ? 'Movies' : 'Series'].filter(Boolean).join(' ') })));
+const genreBox = () => h`<div class="head"><h2>Genres</h2></div><div class="genres" id="genres">${Object.keys(GENRE).filter(g => genreKinds().some(k => genreId(g, k))).map(g => h`<button data-do="opengenre" data-v="${g}">${g}</button>`)}</div>`;
+const genreRows = () => [...(ottKinds(genreOn()).length ? [ottRow([langName(), ui.dkind && (langOn() ? { movie: 'movies', tv: 'series' } : { anime: 'Anime', movie: 'Movies', tv: 'Series' })[ui.dkind]].filter(Boolean).join(' '))] : []), ...genreKinds().filter(k => genreId(genreOn(), k)).flatMap(k => [['new', k === 'anime' ? 'Airing now' : 'New'], ['soon', 'Upcoming'], ['top', 'Best rated']].filter(w => w[0] !== 'top' || k === 'anime').map(([w, l]) => ({ k, w, id: 'l-' + k + '-' + w, name: l + ' · ' + [k !== 'anime' && langName(), k === 'anime' ? 'Anime' : langName() ? k === 'movie' ? 'movies' : 'series' : k === 'movie' ? 'Movies' : 'Series'].filter(Boolean).join(' ') })))];
 function genreGet(r, page) {
+  if (r.w === 'ott') return ottMix(page, genreOn());
   const id = genreId(genreOn(), r.k); if (r.k === 'anime') return cached(['genre', id, r.w, page].join(), () => Api.animeGenre(id, r.w, page));
   const q = { ...bestAsk(r.k, page, { when: r.w, by: 'rating', genre: '', year: '' }, r.w), gid: id }; if (r.w === 'new') q.from = localDay(now() - 120 * DAY); return cached('best' + JSON.stringify(q), () => Api.browse(q));
 }
@@ -138,7 +150,7 @@ function bestTile(x) {
   return tile(m || x, [x.part || '', date, ui.dkind ? '' : isMovie(x) ? 'Movie' : KINDS[x.kind]].filter(Boolean).join(' · '), { label: m ? STATUS[m.list] : '' });
 }
 function bestChosen() { const b = best(); return [b.genre, b.when === 'top' && b.year, b.when === 'top' && ui.dkind === 'anime' && b.by === 'popular' && 'Most watched'].filter(Boolean); }
-const bestLine = () => { const on = bestChosen(); return h`<div class="bline"><div class="seg">${WHEN.filter(w => w[0] !== 'ott' || ui.dkind !== 'tv').map(([v, l]) => h`<button data-do="bestwhen" data-v="${v}" aria-pressed="${v === bestWhen()}">${v === 'top' && ui.dkind === 'anime' ? 'Best' : l}</button>`)}</div><button class="tool filt" data-do="bestfilter" aria-label="Filter" aria-pressed="${on.length > 0}">${icon('filter')}</button></div>${on.length ? h`<p class="chosen">${on.join(' · ')} <button class="inl" data-do="bestclear">Clear</button></p>` : ''}`; };
+const bestLine = () => { const on = bestChosen(); return h`<div class="bline"><div class="seg">${WHEN.filter(w => w[0] !== 'ott' || route === 'best').map(([v, l]) => h`<button data-do="bestwhen" data-v="${v}" aria-pressed="${v === bestWhen()}">${v === 'top' && ui.dkind === 'anime' ? 'Best' : l}</button>`)}</div><button class="tool filt" data-do="bestfilter" aria-label="Filter" aria-pressed="${on.length > 0}">${icon('filter')}</button></div>${on.length ? h`<p class="chosen">${on.join(' · ')} <button class="inl" data-do="bestclear">Clear</button></p>` : ''}`; };
 const bestBox = () => h`<div class="head"><h2>New and popular</h2><button class="see" data-do="gobest">See all</button></div><div id="bline">${bestLine()}</div><div id="best" class="shelf"><p class="dim">Loading…</p></div>`;
 /* What is on the See all pages, kept while you look at a title and come back, or mark one: every page you loaded, and your place. Opening the page anew starts over. */
 const kept = {}, bestKey = () => JSON.stringify([{ ...best(), page: 0 }, ui.dkind, watchIn()]), gallKey = () => JSON.stringify([genreOn(), ui.gall, ui.dkind, langOn(), watchIn()]);
@@ -257,7 +269,7 @@ Object.assign(DO, {
   picklang(d) { best().lang = d.v; local.bestLang = d.v; saveLocal(); if (route === 'best') bestAgain(); else { ui.anew = true; render(); } },
   opengenre(d) { ui.genre = d.v; nameGenre(); startOver('genre'); location.hash = '#genre'; }, genreall(d) { startOver('genreall'); ui.gall = { k: d.k, w: d.v }; location.hash = '#genreall'; },
   async moregenre(d, el) { el.disabled = true; ui.gpage++; await fillGenreAll(true); el.disabled = false; },
-  golang(d) { ui.dkind = d.k; Object.assign(best(), { when: d.v, by: 'rating', genre: '', year: '' }); startOver('best'); location.hash = '#best'; },
+  golang(d) { ui.dwas = ui.dkind; ui.dkind = d.k || ui.dkind; Object.assign(best(), { when: d.v, by: 'rating', genre: '', year: '' }); startOver('best'); location.hash = '#best'; },
   gobest(d) { if (d.v) Object.assign(best(), { when: d.v, by: 'popular', year: new Date().getFullYear() }); startOver('best'); location.hash = '#best'; }, async morebest(d, el) { el.disabled = true; best().page++; await fillBest(true); el.disabled = false; },
   another() { ui.tn.n++; render(); }, perday(d) { ui.perDay = d.v; const p = $('#plan'); if (p) p.outerHTML = put(planBox(item(p.dataset))); },
   vote(d) { sendVote(d.v === '1'); }, unvote() { if (!lastVote) return; const id = lastVote; lastVote = null; voted.delete(id); votes.push({ id, v: null }); render(); openRoom(); },

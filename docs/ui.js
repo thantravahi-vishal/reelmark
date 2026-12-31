@@ -187,15 +187,14 @@ const line = (it, sub, end) => h`<a class="line" href="#t-${it.id}">${poster(it)
 function viewDiscover() {
   const k = ui.dkind, on = x => !k || k === x;
   return h`<div id="aura" aria-hidden="true"></div>${langRow()}<div id="hero"><div class="slides"><div class="slide"></div></div></div>
-  ${genreBox()}
   ${langOn() ? langPage() : h`${on('anime') ? seasonRow() : ''}
   ${PICKS.filter(x => on(x[0])).map(([k, name]) => row(name + ' for you', 'pick-' + k, pickCards(k)))}
+  ${ottBox()}
   ${bestBox()}
-
   ${row('Trending · this week', 'trending', h`<p class="dim">Loading…</p>`, h`<button class="see" data-do="gobest" data-v="top">See all</button>`)}
-  ${on('movie') ? [row('In theatres', 'theatres', h`<p class="dim">Loading…</p>`), row('New movies on streaming', 'ott', h`<p class="dim">Loading…</p>`)] : ''}
+  ${on('movie') ? row('In theatres', 'theatres', h`<p class="dim">Loading…</p>`) : ''}
   ${k === 'movie' ? '' : row('New on TV today', 'today', h`<p class="dim">Loading…</p>`)}`}
-`;
+  ${genreBox()}`;
 }
 function viewSearch() {
   return h`<form class="searchbar" data-form="search"><input id="q" type="search" enterkeyhint="search" placeholder="Title, or a link you copied" value="${ui.find}" aria-label="Search" autocomplete="off"><button type="button" class="btn soft" data-do="paste" aria-label="Paste and search">${icon('paste')}</button></form>
@@ -290,9 +289,9 @@ const keep = x => { if (!S.items[x.id]) temp[x.id] = temp[x.id] || x; return x; 
 // The banner on Discover: what is trending, one at a time, with the page lit by the picture you are on.
 const kindOnly = l => ui.dkind ? l.filter(x => x.kind === ui.dkind) : l;
 async function fillHero() {
-  const k = ui.dkind, lang = langOn(); let l; try { l = lang ? [] : kindOnly(await cached('trending', Api.trending)).filter(x => x.wide || x.img || DEMO).slice(0, 6); } catch (e) { l = []; }
-  if (lang) try { const day = n => localDay(now() - n * DAY), some = (await Promise.all((k ? [k] : ['movie', 'tv']).map(kind => cached('hero' + kind + lang, () => Api.browse({ kind, lang, sort: 'popular', from: day(150), to: day(0) }))))).map(x => x.filter(y => y.wide || y.img || DEMO)); l = some[1] ? some[0].slice(0, 6 - Math.min(3, some[1].length)).concat(some[1].slice(0, 3)) : some[0].slice(0, 6); } catch (e) { }
-  else if (k && l.length < 4) try { const day = n => localDay(now() - n * DAY), q = { kind: k, sort: 'popular', from: day(150), to: day(0) }, had = new Set(l.map(x => x.id)); l = [...l, ...(await cached('hero' + k, () => Api.browse(q))).filter(x => !had.has(x.id) && (x.wide || x.img || DEMO))].slice(0, 6); } catch (e) { } // some weeks no anime is among the trending titles, and the page must not lose its picture and light
+  const k = ui.dkind, lang = langOn(); let l; try { l = lang ? [] : kindOnly(await cached('trending', Api.trending)).filter(x => x.wide || x.img || DEMO).slice(0, 10); } catch (e) { l = []; }
+  if (lang) try { const day = n => localDay(now() - n * DAY), some = (await Promise.all((k ? [k] : ['movie', 'tv']).map(kind => cached('hero' + kind + lang, () => Api.browse({ kind, lang, sort: 'popular', from: day(150), to: day(0) }))))).map(x => x.filter(y => y.wide || y.img || DEMO)); l = some[1] ? some[0].slice(0, 10 - Math.min(5, some[1].length)).concat(some[1].slice(0, 5)) : some[0].slice(0, 10); } catch (e) { }
+  else if (k && l.length < 10) try { const day = n => localDay(now() - n * DAY), q = { kind: k, sort: 'popular', from: day(150), to: day(0) }, had = new Set(l.map(x => x.id)); l = [...l, ...(await cached('hero' + k, () => Api.browse(q))).filter(x => !had.has(x.id) && (x.wide || x.img || DEMO))].slice(0, 10); } catch (e) { } // some weeks no anime is among the trending titles, and the page must not lose its picture and light
   const el = $('#hero'); if (!el || ui.dkind !== k || langOn() !== lang) return; if (!l.length) { el.remove(); return; } l.forEach(keep);
   const art = x => poster({ ...x, img: x.wide || x.img });
   const light = x => { const a = $('#aura'), s = document.createElement('span'); if (!a) return; s.className = 'glow'; s.innerHTML = art(x).s; a.append(s); requestAnimationFrame(() => requestAnimationFrame(() => s.classList.add('on'))); while (a.children.length > 2) a.firstChild.remove(); };
@@ -608,7 +607,7 @@ function later(page, tall) {
 const BACK = x => [...TABS, ...TOPS.flat(), ['best'], ['genre'], ['genreall']].some(t => t[0] === x); // the pages that remember your place
 function render() {
   if (gated() && location.hash !== '#login') history.replaceState(null, '', '#login');
-  const x = location.hash.slice(1) || 'home', same = x === route, from = route; if (!same) { scrolls[route] = scrollY; Object.assign(ui, { shown: 60, edit: false, moreUp: '', season: null, allEps: '', about: '' }); ui.picked.clear(); route = x; }
+  const x = location.hash.slice(1) || 'home', same = x === route, from = route; if (!same) { scrolls[route] = scrollY; Object.assign(ui, { shown: 60, edit: false, moreUp: '', season: null, allEps: '', about: '' }); ui.picked.clear(); route = x; if (x === 'discover' && ui.dwas !== undefined) { ui.dkind = ui.dwas; delete ui.dwas; } } // See all of one kind does not change what Discover shows
   const y = scrollY, id = x.slice(2), sub = /^[tl]-/.test(x), v = VIEWS[x] || VIEWS.home, l = x[0] === 'l' && sub ? S.lists[id] : null, open = same && document.querySelector('details[open]') ? [...document.querySelectorAll('details')].map(d => d.open) : null;
   const tops = sub ? null : TOPS.find(g => g.some(t => t[0] === x)) || (VIEWS[x] ? null : TOPS[0]), slid = {}; document.querySelectorAll(SLIDES).forEach(e => { slid[e.id] = want && want.route === from && want.x[e.id] || e.scrollLeft; }); if (from) slides[from] = ui.anew ? {} : slid;
   const heatX = $('#heat') ? $('#heat').scrollLeft : 1e4;
@@ -628,8 +627,8 @@ function render() {
   if (x === 'search' && ui.find) runSearch();
   if (x === 'best') showLang();
   if (x === 'discover') {
-    const face1 = x => { keep(x); return tile(owned(x) || x); }; fillHero(); if ($('#season')) fillSeason(); showLang(); if (langOn()) return void fillLang(); fillBest();
-    fill('#trending', () => cached('trending', Api.trending).then(l => animeFirst(kindOnly(l))), face1); fill('#theatres', () => cached('theatres', Api.theatres), face1); fill('#ott', () => cached('ott' + watchIn(), () => Api.ott(watchIn())), face1); fill('#today', () => cached('today', Api.today).then(l => animeFirst(kindOnly(l))), x => { keep(x); return tile(owned(x) || x, x.airs ? fmtTime(x.airs) + (x.network ? ', ' + x.network : '') : null, { label: x.ep || '' }); }); }
+    const face1 = x => { keep(x); return tile(owned(x) || x); }; fillHero(); if ($('#season')) fillSeason(); showLang(); if (langOn()) return void fillLang(); fillOtt(); fillBest();
+    fill('#trending', () => cached('trending', Api.trending).then(l => animeFirst(kindOnly(l))), face1); fill('#theatres', () => cached('theatres', Api.theatres), face1); fill('#today', () => cached('today', Api.today).then(l => animeFirst(kindOnly(l))), x => { keep(x); return tile(owned(x) || x, x.airs ? fmtTime(x.airs) + (x.network ? ', ' + x.network : '') : null, { label: x.ep || '' }); }); }
 }
 const memo = {}; const cached = (k, f) => memo[k] && memo[k].t > now() - 18e5 ? memo[k].p : (memo[k] = { t: now(), p: f().catch(e => { delete memo[k]; throw e; }) }).p;
 addEventListener('hashchange', () => { trail++; takeLink(); if ($('#dlg').open) $('#dlg').close(); if (location.hash !== '#search' || route !== 'search') render(); if (location.hash === '#search') autoPaste(); });
@@ -849,7 +848,7 @@ const DO = {
     finally { el.disabled = false; }
   },
   fab() { if (document.body.classList.contains('far')) return scrollTo({ top: 0, behavior: 'smooth' }); if (route !== 'search') { location.hash = '#search'; render(); } $('#q').focus(); },
-  dkind(d) { ui.dkind = d.v; ui.anew = true; render(); },
+  dkind(d) { ui.dkind = d.v; delete ui.dwas; ui.anew = true; render(); },
   golist(d) { ui.kind = d.kind; ui.status = d.v; location.hash = '#lists'; },
 
 
