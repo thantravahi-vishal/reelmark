@@ -117,24 +117,40 @@ async function fillRows(rows, get, where) {
 const GENRE = { Action: [1, 28, 10759], Adventure: [2, 12, 10759], Comedy: [4, 35, 35], Romance: [22, 10749, 0], Thriller: [41, 53, 0], Horror: [14, 27, 0], Fantasy: [10, 14, 10765], 'Sci-Fi': [24, 878, 10765], Drama: [8, 18, 18], Crime: [0, 80, 80], Mystery: [7, 9648, 9648], Isekai: [62, 0, 0], Supernatural: [37, 0, 0], 'Slice of Life': [36, 0, 0], Sports: [30, 0, 0], School: [23, 0, 0], Psychological: [40, 0, 0], 'Martial Arts': [17, 0, 0], Mecha: [18, 0, 0], Family: [0, 10751, 10751], Animation: [0, 16, 16], History: [13, 36, 0], War: [0, 10752, 10768], Music: [19, 10402, 0], Documentary: [0, 99, 99], Reality: [0, 0, 10764], Western: [0, 37, 37] };
 const KIND3 = ['anime', 'movie', 'tv'], genreId = (g, k) => (GENRE[g] || [])[KIND3.indexOf(k)] || 0, genreOn = () => GENRE[ui.genre] ? ui.genre : 'Action';
 const genreKinds = () => (ui.dkind ? [ui.dkind] : KIND3).filter(k => k !== 'anime' || ui.dkind || !langOn() || langOn() === 'ja');
-/* Genres at the end of Discover, and below them every title of the chosen type, most followed first. Tapping a genre leaves only that genre. */
+/* Genres at the end of Discover, and below them every title of the chosen type, newest and best rated first. Tapping a genre leaves only that genre. */
 const catOn = () => ui.cat && genreKinds().some(k => genreId(ui.cat, k)) ? ui.cat : '', catKinds = () => genreKinds().filter(k => !catOn() || genreId(catOn(), k)), catKey = () => JSON.stringify([catOn(), ui.dkind, langOn()]);
 const catHead = () => h`<h2>Genres</h2>${catOn() ? h`<button class="see" data-do="opengenre" data-v="${catOn()}">New and upcoming</button>` : ''}`; // vikas: no heading between the genres and the titles
 const catTile = x => { if (x.mal) return seasonTile(x); keep(x); const m = owned(x); return tile(m || x, [x.year || '', ui.dkind ? '' : isMovie(x) ? 'Movie' : KINDS[x.kind]].filter(Boolean).join(' · '), { label: m ? STATUS[m.list] : '' }); };
-const catGet = (k, page) => k === 'anime' && catOn() ? cached(['genre', genreId(catOn(), k), 'all', page].join(), () => Api.animeGenre(genreId(catOn(), k), 'all', page)) : (q => cached('best' + JSON.stringify(q), () => Api.browse(q)))({ kind: k, page, sort: 'popular', lang: k === 'anime' ? '' : langOn(), ...(catOn() ? { gid: genreId(catOn(), k) } : {}) });
+/* vikas: recently released first, highest rated first. So the years are gone through one stretch at a time, newest first, each from its highest rating down.
+   Titles with too few votes for a fair rating come at the very end, most followed first. */
+const catYears = k => k !== 'anime' && langOn() && langOn() !== 'en' ? [0, 1, 3, 10, 120] : [0, 1, 2, 3, 5, 10, 20, 120], catLast = k => catYears(k).length - (k === 'anime' ? 2 : 1); // MyAnimeList lists those without a rating at the end of each stretch itself
+function catGet(k, step, page) {
+  const y = catYears(k), day = n => localDay(now() - n * 365 * DAY), g = catOn() ? genreId(catOn(), k) : 0, end = step === y.length - 1, from = end ? '' : day(y[step + 1]), to = end ? day(0) : day(y[step]), votes = langOn() && langOn() !== 'en' ? 5 : 50;
+  if (k === 'anime') return cached(['genre', g, 'span', page, from, to].join(), () => Api.animeGenre(g, 'span', page, from, to));
+  const q = { kind: k, page, lang: langOn(), to, ...(g ? { gid: g } : {}), ...(end ? { sort: 'popular', below: votes } : { sort: 'rating', votes, from }) }; return cached('best' + JSON.stringify(q), () => Api.browse(q));
+}
+// The next titles of one kind, from where it had got to (at). Short stretches are joined, and the ones after a short one are asked for together.
+async function catNext(k, at) {
+  const out = []; let { step, page, done } = at;
+  while (!done && out.length < 12) {
+    const r = await catGet(k, step, page); out.push(...r.filter(x => x.img || DEMO)); if (r.more) { page++; continue; }
+    page = 1; done = ++step > catLast(k); if (!done && out.length < 12 && k !== 'anime') for (let n = step; n <= Math.min(step + 2, catLast(k)); n++) catGet(k, n, 1).catch(() => { });
+  }
+  return { list: out, at: { step, page, done } };
+}
 function genreBox() {
   const k = keptFor('cat', catKey());
   return h`<div class="head" id="cathead">${catHead()}</div><div class="genres" id="genres">${['', ...Object.keys(GENRE).filter(g => genreKinds().some(k => genreId(g, k)))].map(g => h`<button data-do="pickcat" data-v="${g}" aria-pressed="${String(g === catOn())}">${g || 'All genres'}</button>`)}</div>
   <div id="cat" class="grid">${k ? k.list.map(catTile) : h`<p class="dim">Loading…</p>`}</div><p class="dim" id="catnote">${k ? k.note : ''}</p>${moreBtn('morecat', k && k.more)}`;
 }
 async function fillCat(add) {
-  const el = $('#cat'), was = catKey(), k = keptFor('cat', was), live = () => el.isConnected && catKey() === was; if (!el || (k && !add)) return; const page = add && k ? k.page + 1 : 1;
-  const got = await Promise.allSettled(catKinds().map(k => catGet(k, page))), bad = got.find(g => g.status === 'rejected'), lists = got.filter(g => g.status === 'fulfilled').map(g => g.value); if (!live()) return;
-  if (add && bad) return toast(bad.reason.message); // nothing is skipped: the same page is asked for again next time
-  const out = new Map(), had = new Set(add && k ? k.list.map(x => x.id) : []); for (let i = 0; i < Math.max(0, ...lists.map(l => l.length)); i++) lists.forEach(l => { const x = l[i]; if (x && (x.img || DEMO) && !had.has(x.id)) out.set(x.id, x); });
-  const l = [...out.values()], note = bad ? bad.reason.message : '', more = lists.some(l => l.more), html = h`${l.map(catTile)}`.s; el.classList.remove('old'); $('#catnote').textContent = note; $('[data-do=morecat]').hidden = !more;
+  const el = $('#cat'), was = catKey(), k = keptFor('cat', was), live = () => el.isConnected && catKey() === was; if (!el || (k && !add)) return;
+  const kinds = catKinds(), from = add && k ? k.pos : {}, got = await Promise.allSettled(kinds.map(x => catNext(x, from[x] || { step: 0, page: 1, done: false }))), bad = got.find(g => g.status === 'rejected'), good = got.filter(g => g.status === 'fulfilled').map(g => g.value); if (!live()) return;
+  if (add && bad) return toast(bad.reason.message); // nothing is skipped: the same titles are asked for again next time
+  const lists = good.map(g => g.list), out = new Map(), had = new Set(add && k ? k.list.map(x => x.id) : []); for (let i = 0; i < Math.max(0, ...lists.map(l => l.length)); i++) lists.forEach(l => { const x = l[i]; if (x && !had.has(x.id)) out.set(x.id, x); });
+  const l = [...out.values()], note = bad ? bad.reason.message : '', more = !bad && good.some(g => !g.at.done), html = h`${l.map(catTile)}`.s; el.classList.remove('old'); $('#catnote').textContent = note; $('[data-do=morecat]').hidden = !more;
   if (add) el.insertAdjacentHTML('beforeend', html); else el.innerHTML = html || (note ? '' : '<p class="dim">Nothing is listed for this choice.</p>');
-  if (!bad) kept.cat = { key: was, at: now(), page, more, note, list: add && k ? k.list.concat(l) : l };
+  if (!bad) kept.cat = { key: was, at: now(), list: add && k ? k.list.concat(l) : l, more, note, pos: Object.fromEntries(kinds.map((x, i) => [x, good[i].at])) };
 }
 const genreRows = () => [...(ottKinds(genreOn()).length ? [ottRow([langName(), ui.dkind && (langOn() ? { movie: 'movies', tv: 'series' } : { anime: 'Anime', movie: 'Movies', tv: 'Series' })[ui.dkind]].filter(Boolean).join(' '))] : []), ...genreKinds().filter(k => genreId(genreOn(), k)).flatMap(k => [['new', k === 'anime' ? 'Airing now' : 'New'], ['soon', 'Upcoming'], ['top', 'Best rated']].filter(w => w[0] !== 'top' || k === 'anime').map(([w, l]) => ({ k, w, id: 'l-' + k + '-' + w, name: l + ' · ' + [k !== 'anime' && langName(), k === 'anime' ? 'Anime' : langName() ? k === 'movie' ? 'movies' : 'series' : k === 'movie' ? 'Movies' : 'Series'].filter(Boolean).join(' ') })))];
 function genreGet(r, page) {

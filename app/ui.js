@@ -630,7 +630,24 @@ function render() {
     const face1 = x => { keep(x); return tile(owned(x) || x); }; fillHero(); fillCat(); if ($('#season')) fillSeason(); showLang(); if (langOn()) return void fillLang(); fillOtt(); fillBest();
     fill('#trending', () => cached('trending', Api.trending).then(l => animeFirst(kindOnly(l))), face1); fill('#theatres', () => cached('theatres', Api.theatres), face1); fill('#today', () => cached('today', Api.today).then(l => animeFirst(kindOnly(l))), x => { keep(x); return tile(owned(x) || x, x.airs ? fmtTime(x.airs) + (x.network ? ', ' + x.network : '') : null, { label: x.ep || '' }); }); }
 }
-const memo = {}; const cached = (k, f) => memo[k] && memo[k].t > now() - 18e5 ? memo[k].p : (memo[k] = { t: now(), p: f().catch(e => { delete memo[k]; throw e; }) }).p;
+/* What the rows of Discover show is kept in memory for half an hour, and on the phone for three days. A saved row shows at once. If it is over an hour old, a newer one
+   is fetched quietly for the next time, so nothing changes under your finger. Refresh asks for everything again. Saved under how many days off its dates are, so tomorrow finds it too. */
+const memo = {}, KEEPS = /^(best|hero|genre|trending|theatres|today)/; let rowsP = null, rowsT = 0, anew = false;
+const savedRows = () => rowsP = rowsP || (DEMO ? Promise.resolve({}) : store('readonly', s => s.get('rows')).then(r => r || {}, () => ({})));
+const rowName = k => k === 'today' ? k + localDay(now()) + local.country : k.replace(/\d{4}-\d\d-\d\d/g, d => 'd' + Math.round((Date.parse(d) - Date.parse(localDay(now()))) / DAY)) + (k === 'theatres' ? local.country : '');
+async function keepRow(k, v) {
+  if (DEMO || !Array.isArray(v) || !v.length) return; const all = await savedRows(); all[rowName(k)] = { t: now(), l: [...v], more: !!v.more };
+  Object.keys(all).sort((a, b) => all[b].t - all[a].t).slice(60).forEach(x => delete all[x]); clearTimeout(rowsT); rowsT = setTimeout(() => store('readwrite', s => s.put(all, 'rows')).catch(() => { }), 600);
+}
+const cached = (k, f) => {
+  if (memo[k] && memo[k].t > now() - 18e5) return memo[k].p; const get = () => f().then(v => { if (KEEPS.test(k)) keepRow(k, v); return v; }), force = anew;
+  const old = async () => { const x = KEEPS.test(k) && (await savedRows())[rowName(k)]; return x && x.t > now() - 3 * DAY ? x : null; }, give = x => Object.assign([...x.l], { more: x.more });
+  const p = (async () => {
+    if (force) try { return await get(); } catch (e) { const x = await old(); if (x) return give(x); throw e; }
+    const x = await old(); if (!x) return get(); if (x.t < now() - 36e5) get().then(v => { memo[k] = { t: now(), p: Promise.resolve(v) }; }, () => { }); return give(x);
+  })();
+  memo[k] = { t: now(), p }; p.catch(() => { if (memo[k] && memo[k].p === p) delete memo[k]; }); return p;
+};
 addEventListener('hashchange', () => { trail++; takeLink(); if ($('#dlg').open) $('#dlg').close(); if (location.hash !== '#search' || route !== 'search') render(); if (location.hash === '#search') autoPaste(); });
 function dialog(html) { $('#dlg').innerHTML = html.s; if (!$('#dlg').open) $('#dlg').showModal(); }
 function ask(title, body, yes, fn) { dialog(h`<h2>${title}</h2><p>${body}</p><div class="row end"><button class="btn soft" data-do="close">Cancel</button><button class="btn" data-do="yes">${yes}</button></div>`); ask.fn = fn; }
@@ -891,7 +908,7 @@ const DO = {
   copyfeed(d) { copy(local.helper + '?k=' + local.token + '&f=' + d.v, d.v === 'ical' ? 'Copied. On iPhone: Calendar, Calendars, Add Calendar, Add Subscription Calendar.' : 'Link copied'); },
   async copyscript() { const r = await fetch('google-helper.txt'); if (!r.ok) throw new Error('The script did not load. Try again.'); copy(await r.text(), 'Script copied'); },
   async refresh() {
-    if (syncing) return; const ok = await syncNow(true), n = local.news || {}; Object.keys(memo).forEach(k => delete memo[k]); render();
+    if (syncing) return; const ok = await syncNow(true), n = local.news || {}; Object.keys(memo).forEach(k => delete memo[k]); rowsGot.clear(); delete kept.cat; anew = true; render(); setTimeout(() => { anew = false; }, 1000);
     if (ok === true) toast(n.now ? 'Added ' + n.names.join(', ') + (n.now > n.names.length ? ' and ' + (n.now - n.names.length) + ' more' : '') : n.waiting || (n.lost || []).length ? 'Nothing added. See the note on Home.' : 'Nothing new'); else if (syncErr) toast('Could not check. ' + syncErr);
   },
   findlost(d) { const x = local.news.lost.splice(+d.v, 1)[0]; saveLocal(); ui.find = x.title; location.hash = '#search'; },

@@ -29,7 +29,7 @@ function joinFound(q, kind, src) {
 }
 const RealApi = (() => {
   const TM = 'https://api.tvmaze.com', TD = 'https://api.themoviedb.org/3', JK = 'https://api.tenrai.org/v1', GENRES = TMDB_GENRES, fromShow = showToItem, fromMovie = m => movieToItem(m, local.country);
-  const TD2 = 'https://api.tmdb.org/3'; let tdHost = TD;
+  const TD2 = 'https://api.tmdb.org/3'; let tdHost = TD; try { if (localStorage.getItem('reelmark-tmdb') === '2') tdHost = TD2; } catch (e) { }
   const key = () => (typeof local !== 'undefined' && local.tmdb) || '';
   const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -66,7 +66,14 @@ const RealApi = (() => {
     const u = new URLSearchParams(q || {}), bearer = k.length > 40; // the long token goes in a header, the short key in the address
     if (!bearer) u.set('api_key', k);
     const at = base => getJSON(quiet ? 'TMDB, quiet' : 'TMDB', quiet ? 6 : 30, 1000, base + p + '?' + u, bearer ? { headers: { Authorization: 'Bearer ' + k } } : undefined);
-    return at(tdHost).catch(e => { if (!e.offline) throw e; const other = tdHost === TD ? TD2 : TD; return at(other).then(v => { tdHost = other; return v; }); }); // some Indian networks block TMDB's main address, so its second one is tried
+    // Some Indian networks block TMDB's main address, and often it just never answers. So its second one is asked too after a moment, and the first to answer is remembered.
+    return new Promise((ok, no) => {
+      const one = tdHost, two = one === TD ? TD2 : TD; let asked = false, left = 1, over = false;
+      const won = (v, from) => { if (over) return; over = true; clearTimeout(t); ok(v); if (from !== tdHost) { tdHost = from; try { localStorage.setItem('reelmark-tmdb', from === TD2 ? '2' : '1'); } catch (e) { } } };
+      const lost = e => { if (over) return; if (!e.offline) { over = true; clearTimeout(t); return no(e); } left--; if (!asked) return second(); if (!left) { over = true; no(e); } };
+      const second = () => { if (asked || over) return; asked = true; clearTimeout(t); left++; at(two).then(v => won(v, two), lost); }, t = setTimeout(second, quiet ? 5000 : 1200);
+      at(one).then(v => won(v, one), lost);
+    });
   }
   const fromTdTv = t => ({ id: 'x' + t.id, kind: (t.origin_country || []).includes('JP') && (t.genre_ids || []).includes(16) ? 'anime' : 'tv', title: t.name, premiered: t.first_air_date || '', year: t.first_air_date ? +t.first_air_date.slice(0, 4) : 0,
     genres: (t.genre_ids || []).map(g => GENRES[g]).filter(Boolean), img: t.poster_path ? TMDB_IMG + t.poster_path : '', summary: t.overview || '', siteRating: Math.round((t.vote_average || 0) * 10) / 10, ids: { tmdb: t.id } });
@@ -204,6 +211,7 @@ const RealApi = (() => {
     const q = { page: f.page || 1, sort_by: { rating: 'vote_average.desc', new: d + '.desc' }[f.sort] || 'popularity.desc', 'vote_count.gte': f.votes || (f.sort === 'rating' ? 100 : f.sort === 'new' ? 3 : 0) }; if (!movie) q.without_genres = '10763,10767'; // no news or talk shows
     if (f.kind === 'anime' || f.anime) { q.with_original_language = 'ja'; q.with_genres = '16' + (g.length && f.genre !== 'Animation' ? ',' + (g.find(x => x >= 10759) || g[0]) : ''); }
     else if (g.length) q.with_genres = g.join('|');
+    if (f.below) q['vote_count.lte'] = f.below - 1;
     if (f.lang && f.kind !== 'anime' && !f.anime) q.with_original_language = f.lang;
     if (f.ott) { // streams in that country now: films that came out there in those months, in theatres or online, and shows that had a new episode in them
       const on = { watch_region: f.ott, with_watch_monetization_types: 'flatrate|free|ads' };
@@ -222,8 +230,9 @@ const RealApi = (() => {
   }
   const malItem = a => { const from = ((a.aired && a.aired.from || '').match(/^\d{4}-\d\d-\d\d/) || [''])[0]; return { id: 'ma' + a.mal_id, mal: a.mal_id, kind: a.type === 'Movie' ? 'movie' : 'anime', title: a.title_english || a.title, titles: { en: a.title_english || a.title, romaji: a.title, ja: a.title_japanese || '' }, other: a.title_synonyms || [], year: a.year || parseInt(a.aired && a.aired.from) || 0, premiered: from, waiting: a.status === 'Not yet aired', siteRating: a.score || 0, ids: {}, genres: [], img: a.images && a.images.jpg ? a.images.jpg.large_image_url || a.images.jpg.image_url : '' }; };
   // Anime of one genre from MyAnimeList, which has many more of them than TMDB. w: 'new' is on air now, 'soon' is announced, 'top' is best rated.
-  async function animeGenre(id, w, page) {
-    const r = await jk('/anime?sfw=true&limit=25&genres=' + id + { new: '&status=airing&order_by=members', soon: '&status=upcoming&order_by=members', top: '&order_by=score', all: '&order_by=members' }[w] + '&sort=desc&page=' + (page || 1)); if (!r) return [];
+  // 'span' is what started between two days, best rated first; id 0 is every genre.
+  async function animeGenre(id, w, page, from, to) {
+    const r = await jk('/anime?sfw=true&limit=25' + (id ? '&genres=' + id : '') + { new: '&status=airing&order_by=members', soon: '&status=upcoming&order_by=members', top: '&order_by=score', span: '&order_by=score&start_date=' + from + '&end_date=' + to }[w] + '&sort=desc&page=' + (page || 1)); if (!r) return [];
     return Object.assign(r.data.filter(a => !['Music', 'PV', 'CM'].includes(a.type)).map(malItem), { more: !!(r.pagination && r.pagination.has_next_page) });
   }
   // One anime season from MyAnimeList, new seasons of older shows included, most followed first.
