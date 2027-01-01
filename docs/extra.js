@@ -119,14 +119,13 @@ const KIND3 = ['anime', 'movie', 'tv'], genreId = (g, k) => (GENRE[g] || [])[KIN
 const genreKinds = () => (ui.dkind ? [ui.dkind] : KIND3).filter(k => k !== 'anime' || ui.dkind || !langOn() || langOn() === 'ja');
 /* Genres at the end of Discover, and below them every title of the chosen type, most followed first. Tapping a genre leaves only that genre. */
 const catOn = () => ui.cat && genreKinds().some(k => genreId(ui.cat, k)) ? ui.cat : '', catKinds = () => genreKinds().filter(k => !catOn() || genreId(catOn(), k)), catKey = () => JSON.stringify([catOn(), ui.dkind, langOn()]);
-const catName = () => { const what = [langName(), ui.dkind ? { anime: 'anime', movie: 'movies', tv: 'series' }[ui.dkind] : langName() ? '' : 'titles'].filter(Boolean).join(' '); return catOn() ? ui.dkind || langName() ? catOn() + ' · ' + what[0].toUpperCase() + what.slice(1) : catOn() : 'All ' + what; };
-const catHead = () => h`<h2>${catName()}</h2>${catOn() ? h`<button class="see" data-do="opengenre" data-v="${catOn()}">New and upcoming</button>` : ''}`;
+const catHead = () => h`<h2>Genres</h2>${catOn() ? h`<button class="see" data-do="opengenre" data-v="${catOn()}">New and upcoming</button>` : ''}`; // vikas: no heading between the genres and the titles
 const catTile = x => { if (x.mal) return seasonTile(x); keep(x); const m = owned(x); return tile(m || x, [x.year || '', ui.dkind ? '' : isMovie(x) ? 'Movie' : KINDS[x.kind]].filter(Boolean).join(' · '), { label: m ? STATUS[m.list] : '' }); };
 const catGet = (k, page) => k === 'anime' && catOn() ? cached(['genre', genreId(catOn(), k), 'all', page].join(), () => Api.animeGenre(genreId(catOn(), k), 'all', page)) : (q => cached('best' + JSON.stringify(q), () => Api.browse(q)))({ kind: k, page, sort: 'popular', lang: k === 'anime' ? '' : langOn(), ...(catOn() ? { gid: genreId(catOn(), k) } : {}) });
 function genreBox() {
   const k = keptFor('cat', catKey());
-  return h`<div class="head"><h2>Genres</h2></div><div class="genres" id="genres">${['', ...Object.keys(GENRE).filter(g => genreKinds().some(k => genreId(g, k)))].map(g => h`<button data-do="pickcat" data-v="${g}" aria-pressed="${String(g === catOn())}">${g || 'All genres'}</button>`)}</div>
-  <div class="head" id="cathead">${catHead()}</div><div id="cat" class="grid">${k ? k.list.map(catTile) : h`<p class="dim">Loading…</p>`}</div><p class="dim" id="catnote">${k ? k.note : ''}</p>${moreBtn('morecat', k && k.more)}`;
+  return h`<div class="head" id="cathead">${catHead()}</div><div class="genres" id="genres">${['', ...Object.keys(GENRE).filter(g => genreKinds().some(k => genreId(g, k)))].map(g => h`<button data-do="pickcat" data-v="${g}" aria-pressed="${String(g === catOn())}">${g || 'All genres'}</button>`)}</div>
+  <div id="cat" class="grid">${k ? k.list.map(catTile) : h`<p class="dim">Loading…</p>`}</div><p class="dim" id="catnote">${k ? k.note : ''}</p>${moreBtn('morecat', k && k.more)}`;
 }
 async function fillCat(add) {
   const el = $('#cat'), was = catKey(), k = keptFor('cat', was), live = () => el.isConnected && catKey() === was; if (!el || (k && !add)) return; const page = add && k ? k.page + 1 : 1;
